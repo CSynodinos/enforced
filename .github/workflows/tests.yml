@@ -1,0 +1,58 @@
+# The test workflow (2026-11-28, from the stress tests: tests/stress/PLAN.md).
+#
+# What it runs, on 3.13 and 3.14:
+#   - bash run_tests.sh --simulation: the suite (compiled at the first call, tests/conftest.py) and the simulation;
+#   - the suite again with ENFORCED_COMPILE_AFTER=64, so the general path is covered as well;
+#   - the stress scripts at fewer rounds than their defaults;
+#   - the fuzz's corpus through both tiers (two dumps, compared).
+# Left out for now: free-threaded 3.14t (PYTHON_GIL=0), Part B of the stress brief; mypy and pyright; the benchmark.
+name: tests
+
+on:
+  push:
+    branches: [main, dev]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.13", "3.14"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+      - run: pip install -e ".[dev]"
+
+      - name: Suite and simulation (compiled at the first call)
+        run: bash run_tests.sh --simulation
+
+      - name: Suite on the general path
+        run: python -m pytest -q tests
+        env:
+          ENFORCED_COMPILE_AFTER: "64"
+
+      - name: Stress scripts
+        run: |
+          python tests/stress/tiers.py --rounds 5
+          python tests/stress/boundary.py --rounds 1
+          python tests/stress/mutation.py
+          python tests/stress/self_churn.py --rounds 1
+          python tests/stress/code_cache.py --rounds 1
+          python tests/stress/odd_callables.py --rounds 2
+
+      - name: The fuzz's corpus through both tiers
+        env:
+          PYTHONHASHSEED: "0"
+        run: |
+          python tests/fuzz.py --dump out/compiled.jsonl --cases 20000
+          python tests/fuzz.py --dump out/general.jsonl --cases 20000 --compile-after 1000000000
+          python tests/fuzz.py --compare-dumps out/compiled.jsonl out/general.jsonl
