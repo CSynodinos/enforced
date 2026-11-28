@@ -1692,6 +1692,9 @@ def main() -> None:
                         help = "no baseline: check on the working tree alone what must hold in any version")
     parser.add_argument("--dump", metavar = "FILE", help = "write the outcomes to this file, to compare with another Python's")
     parser.add_argument("--compare-dumps", nargs = 2, metavar = "FILE", help = "compare two dumps; fails where an outcome differs")
+    parser.add_argument("--compile-after", type = int, default = 1, metavar = "N",
+                        help = "with --dump: compile a wrapper at its call N (default 1, as in every mode); a large N keeps "
+                               "every wrapper on the general path, so two dumps compare the tiers")
     parser.add_argument("--baseline", metavar = "DIR", help = "a copy of the package to compare with (default: tests/.baseline)")
     parser.add_argument("--ref", metavar = "REV", help = "compare with the package at this git revision, e.g. HEAD")
     parser.add_argument("--cases", type = int, default = 50_000, metavar = "N", help = "values to compare (default: 50000)")
@@ -1711,8 +1714,11 @@ def main() -> None:
     if args.compare_dumps:
         compare_dumps(*args.compare_dumps, args.show)
         return
+    if args.compile_after != 1 and not args.dump:
+        sys.exit("--compile-after is for --dump only: the other modes compile at the first call")
     compile_at_once(enforced)
     if args.dump:
+        sys.modules["enforced._environment"].COMPILE_AFTER = args.compile_after
         dump_outcomes(enforced, args.dump, args.cases, args.seed)
         return
     if args.properties:
