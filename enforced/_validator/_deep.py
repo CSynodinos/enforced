@@ -44,8 +44,8 @@ from typing import (
     Unpack, get_args, get_origin, get_type_hints, is_typeddict,
     )
 from .._compat import UNION_TYPES, union_of
-from itertools import chain, compress
-from operator import eq, is_, not_
+from itertools import chain, compress, repeat
+from operator import eq, is_
 import collections
 import collections.abc as abc
 import copy
@@ -265,7 +265,8 @@ def _suspects(node: "Node", values: Any) -> Any:
         else:
             good = getattr(batch, "allowed", None)
         if good is not None:
-            flags = map(not_, map(good.__contains__, map(type, values)))
+            #* One iterator layer over the types, not two (``not_`` of ``__contains__``): a bad type reads True.
+            flags = map(dict.fromkeys(good, False).get, map(type, values), repeat(True))
             if isinstance(values, (list, tuple)):          # indices only: no tuple per good item
                 return ((i, values[i]) for i in compress(range(len(values)), flags))
             return compress(enumerate(values), flags)
@@ -607,14 +608,23 @@ class Items(Node):
         noting where (``_stopped``).
         """
         item: Any = self.item                           # a Leaf: see __init__
-        ns: dict[str, Any] = {"_F": FAILED, "_outer": self.outer, "_ok": self.items_ok, "_rebuild": _rebuild,
-                              "_stopped": _stopped, "_item": item, "_conv": item.conv}
+        ns: dict[str, Any] = {
+            "_F": FAILED,
+            "_outer": self.outer,
+            "_ok": self.items_ok,
+            "_rebuild": _rebuild,
+            "_stopped": _stopped,
+            "_item": item,
+            "_conv": item.conv
+            }
         test = _expr(item, "x", ns)
-        lines = ["def convert(v):",
-                 f"    if not ({_expr(self.outer, 'v', ns)}):",
-                 "        v = _outer.convert(v)",
-                 "        if v is _F: return _F",
-                 "    if _ok(v): return v"]
+        lines = [
+            "def convert(v):",
+            f"    if not ({_expr(self.outer, 'v', ns)}):",
+            "        v = _outer.convert(v)",
+            "        if v is _F: return _F",
+            "    if _ok(v): return v"
+            ]
         if item.conv is None:
             lines.append("    return _F")                                     # an item fails, and nothing converts it
         else:
