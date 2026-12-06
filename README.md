@@ -440,7 +440,7 @@ due(datetime(2026, 10, 17, 15, 30))   # InvalidDataError: has a time (15:30:00):
 | `int`, `float` | `bool` | `0` and `1` only |
 | `float` | `int` | whole numbers only: `3.0` → `3` |
 | `str` ↔ `bytes` | | UTF-8 |
-| a value | an `Enum` member | `"red"` → `Color.RED` |
+| a value | an `Enum` member | `"red"` → `Color.RED`; text read as a member value's type: `"1"` → `Level.ONE` (by value, never by name) |
 | `list`, `tuple`, `set`, `frozenset` | each other | `(1, 2)` → `[1, 2]` |
 | `str` | `datetime`, `date`, `time` | ISO 8601 |
 | `date` | `datetime` | midnight, no time zone |
