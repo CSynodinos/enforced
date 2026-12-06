@@ -904,3 +904,31 @@ def test_a_template_never_keeps_the_class_of_a_wrong_value_alive():
         gc.collect()
     assert sum(ref() is not None for ref in alive) == 0
     assert not any(key[0] == "template" and key[2].__name__.startswith("Local") for key in f.__globals__["_pv_checker"].heads)
+
+
+def test_a_second_prepare_never_clears_the_plan_a_call_is_reading():
+    #* Two first calls from two threads both run _prepare. The second one cleared kw_plan and
+    #* required_at before laying them out again, under the first, which was reading them in
+    #* check_inputs: "argument of type 'NoneType' is not iterable" (the simulation, 3.13, 2 runs in 150).
+    from enforced._validator import _checker
+
+    @validate(coerce = True)
+    def f(a: int, *, b: float = 1.0) -> float:
+        return a * b
+
+    f(1, b = 2)
+    checker = f.__globals__["_pv_checker"]
+    seen = []
+    real = _checker.PreparedChecker._plan
+
+    def watched(self, *args, **kwargs):
+        seen.append((self.plan is not None, self.kw_plan is not None, self.required_at is not None))
+        return real(self, *args, **kwargs)
+
+    try:
+        _checker.PreparedChecker._plan = watched
+        checker._prepare((1,))                                      # what the second thread does
+    finally:
+        _checker.PreparedChecker._plan = real
+    assert seen == [(True, True, True)]
+    assert f("2", b = "3") == 6.0 and checker.ready
