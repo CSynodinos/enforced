@@ -117,6 +117,7 @@ class PreparedChecker:
         self.self_in: int | None = None
         self.ready = False
         self.plan = None                # until ``_prepare`` has laid one out (``_plan``)
+        self.kw_plan = self.required_at = None
         self.ret_entry = None
         self.defaults_ok = False
         #* Reads a name left as a string inside an annotation. With an explicit record it is only set
@@ -299,13 +300,18 @@ class PreparedChecker:
         self.can_convert = (bool(converters) or self.var_pos_conv is not None or self.var_kw_conv is not None
                             or (var_pos_node is not None and var_pos_node.can_convert))
         self.ret_conv = ret_conv
-        self.plan = self.kw_plan = self.required_at = self.ret_entry = None
+        #* Nothing is cleared before it is laid out again: two first calls from two threads both prepare,
+        #* and the one already in ``check_inputs`` reads ``kw_plan`` and ``required_at`` while the other
+        #* runs this (it found ``kw_plan`` None on 3.13: the simulation's thread check, 2 runs in 150).
+        #* What the second lays out is the same as the first's, so a thread may read either.
         if cacheable:                           # a checker that isn't ready prepares again at the next call
             self._plan(record, checks, converters, sig, var_pos_node is not None)
             if ret_check is not None and nodes.get("return") is None:
                 #* Like a plan entry, for the return value (``check_return``).
                 rt = type(None) if record["return"] is None else record["return"]
                 self.ret_entry = (ret_check, ret_conv, "return", 0, *_only_type("return", rt, ret_flags[1]), rt)
+        else:
+            self.plan = None                    # the general path's three passes, until a call prepares it ready
         self.ready = cacheable
 
     def _plan(self, record: dict[str, Any], checks: dict[str, Any], converters: dict[str, Any],
