@@ -4,6 +4,41 @@ All notable changes to enforced. The format follows [Keep a Changelog](https://k
 the project uses [semantic versioning](https://semver.org/) (before 1.0, a minor or patch release may still change
 the API; such changes are listed under **Changed** and marked **breaking**).
 
+## [0.2.2] - 2026-12-06
+
+### Added
+
+- **With `coerce`, an Enum member is read from the text of its value, whatever the value's type.** It was found
+  from text only when the member's value was text itself, so no text ever made a member of `class Level(Enum): ONE
+  = 1`, an `IntEnum`, an `IntFlag`, `auto()` members or bool-valued members. Now a text that is no member's value is
+  read as each member value's type in turn, with that type's own coercion, and the class is called with the result:
+
+  ```python
+  class Level(Enum):
+      ONE = 1
+      TWO = 2
+
+  @validate(coerce = True)
+  def run(level: Level) -> Level: ...
+
+  run("2")      # -> <Level.TWO: 2>
+  run("TWO")    # InvalidDataError, as before: by value only, never by name
+  ```
+
+  The class decides, as Python's own lookup does: aliases, a flag's combinations (`"3"` for `R | W`), `_missing_`.
+  A bool is still made a member only where a member's own value is a bool (`"yes"` for `ON = True`). Only under
+  `coerce`, and only after the class refused the text: valid calls are unaffected, and a text that is still refused
+  gets the same message as in 0.2.1.
+
+### Changed
+
+- **Errors render faster.** A wrong-type message is kept as a template per parameter and type of the wrong value,
+  and a number's `repr` is taken at once: one wrong argument of two, raised and rendered, 2.15 → 1.78 µs on the dev
+  machine (3.14). The benchmark's "errors, rendered" column is 8% faster on average, up to 20% for several wrong
+  arguments. A deep check finds a bad item faster: a bad first item in `list[int]` of 1,000, 24 → 21 µs. Every
+  message is byte-identical; valid calls are unchanged. The class of a wrong value made at run time is never kept
+  in a template, so nothing keeps it alive.
+
 ## [0.2.1] - 2026-11-28
 
 ### Fixed
@@ -122,6 +157,7 @@ No change to what a call does or returns.
 The releases up to 0.1.3 have no changelog entries: see the
 [tags](https://github.com/CSynodinos/enforced/tags) for their code.
 
+[0.2.2]: https://github.com/CSynodinos/enforced/compare/v0.2.1...v0.2.2
 [0.2.1]: https://github.com/CSynodinos/enforced/compare/v0.2.0...v0.2.1
 [0.2.0]: https://github.com/CSynodinos/enforced/compare/v0.1.4...v0.2.0
 [0.1.4]: https://github.com/CSynodinos/enforced/compare/v0.1.3...v0.1.4
