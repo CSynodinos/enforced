@@ -1152,3 +1152,148 @@ def test_the_converter_of_one_model_answers_as_the_long_way():
                 fast, slow = conversion.build_converter((target,), True, coerce, accept), long_way(target, coerce, accept)
                 for value in values:
                     assert outcome(fast, value) == outcome(slow, value), (target.__name__, coerce, value)
+
+
+# ═════════════════════════════════════════════════════════════════════════════
+#  AN ENUM MEMBER FROM THE TEXT OF ITS VALUE (0.2.2, PLAN_enum_text.md)
+# ═════════════════════════════════════════════════════════════════════════════
+
+class _Region(enum.Enum):
+    EU = "eu"
+
+
+class _Rank(enum.Enum):
+    ONE = 1
+    TWO = 2
+
+
+class _Low(enum.IntEnum):
+    LOW = 1
+
+
+class _Auto(enum.Enum):
+    X = enum.auto()
+    Y = enum.auto()
+
+
+class _Perm(enum.IntFlag):
+    R = 1
+    W = 2
+
+
+class _Toggle(enum.Enum):
+    ON = True
+    OFF = False
+
+
+class _Mixed(enum.Enum):
+    A = "a"
+    B = 2
+
+
+class _Halves(enum.Enum):
+    A = 2
+    B = 2.5
+
+
+class _Values(enum.Enum):
+    DAY = datetime.date(2026, 1, 2)
+    COST = Decimal("1.10")
+    WAIT = datetime.timedelta(seconds = 30)
+    HOME = pathlib.Path("/home")
+
+
+class _Pair(enum.Enum):
+    P = (1, 2)
+
+
+class _Lenient(enum.Enum):
+    ONE = 1
+    OTHER = 0
+
+    @classmethod
+    def _missing_(cls, value: Any) -> Any:
+        return cls.OTHER if isinstance(value, int) else None
+
+
+ENUM_TEXTS = [
+    (_Region, "eu", _Region.EU), (_Rank, "1", _Rank.ONE), (_Rank, "2", _Rank.TWO), (_Rank, " 2 ", _Rank.TWO),
+    (_Low, "1", _Low.LOW), (_Auto, "1", _Auto.X), (_Auto, "2", _Auto.Y), (_Perm, "1", _Perm.R),
+    (_Perm, "3", _Perm.R | _Perm.W), (_Mixed, "a", _Mixed.A), (_Mixed, "2", _Mixed.B), (_Halves, "2", _Halves.A),
+    (_Halves, "2.5", _Halves.B), (_Values, "2026-01-02", _Values.DAY), (_Values, "1.10", _Values.COST),
+    (_Values, "30s", _Values.WAIT), (_Values, "/home", _Values.HOME), (_Lenient, "7", _Lenient.OTHER),
+    ] + [(_Toggle, text, _Toggle.ON) for text in ("true", "t", "yes", "y", "on", "1", "TRUE")] \
+      + [(_Toggle, text, _Toggle.OFF) for text in ("false", "f", "no", "n", "off", "0")]
+
+
+@pytest.mark.parametrize("enum_class, text, member", ENUM_TEXTS, ids = [f"{e.__name__}-{t}" for e, t, _ in ENUM_TEXTS])
+def test_an_enum_member_is_read_from_the_text_of_its_value(enum_class, text, member, both_paths):
+    @validate(coerce = True)
+    def pick(x: enum_class) -> enum_class:                          # type: ignore[valid-type]
+        return x
+
+    for _ in range(2):
+        assert pick(text) is member or pick(text) == member
+
+
+ENUM_REFUSED = [(_Rank, "ONE"), (_Rank, "1.0"), (_Rank, "x"), (_Low, "LOW"), (_Auto, "X"), (_Region, "EU"),
+                (_Mixed, "2.0"), (_Mixed, "B"), (_Toggle, "ON!"), (_Pair, "(1, 2)"), (_Pair, "1")]
+
+
+@pytest.mark.parametrize("enum_class, text", ENUM_REFUSED, ids = [f"{e.__name__}-{t}" for e, t in ENUM_REFUSED])
+def test_a_name_or_a_text_of_no_value_is_refused_as_before(enum_class, text, both_paths):
+    #* By value only, never by name (the owner, 2026-12-06). The message is 0.2.1's.
+    @validate(coerce = True)
+    def pick(x: enum_class) -> None: ...                            # type: ignore[valid-type]
+
+    for _ in range(2):
+        with pytest.raises(InvalidDataError) as e:
+            pick(text)
+        assert _plain(e.value) == ("1 problem found in call:\n    -> For parameter x of <Function pick>: expected type: "
+                                   f"'{__name__}.{enum_class.__qualname__}', got type 'str' (Value: {text!r})")
+
+
+def test_enum_text_is_read_only_under_coerce(both_paths):
+    for options in ({}, {"convert": False}, {"allow_subclass": False}):
+        @validate(**options)
+        def pick(x: _Rank) -> None: ...
+
+        with pytest.raises(InvalidDataError):
+            pick("1")
+
+    @validate(coerce = True, allow_subclass = False)
+    def strict(x: _Rank) -> _Rank:
+        return x
+
+    assert strict("1") is _Rank.ONE                                 # strict is about the type, and a member is one
+
+
+def test_enum_text_in_a_union_follows_the_declared_order_and_items_name_their_place(both_paths):
+    @validate(coerce = True)
+    def first(x: _Rank | int) -> Any:
+        return x
+
+    @validate(coerce = True)
+    def second(x: int | _Rank) -> Any:
+        return x
+
+    assert first("1") is _Rank.ONE and second("1") == 1 and type(second("1")) is int
+
+    @validate(coerce = True, deep = True)
+    def many(xs: list[_Rank]) -> list[_Rank]:
+        return xs
+
+    assert many(["1", "2", "1"]) == [_Rank.ONE, _Rank.TWO, _Rank.ONE]
+    with pytest.raises(InvalidDataError) as e:
+        many(["1", "ONE", "3"])
+    assert [p["loc"] for p in e.value.errors()] == [["xs", 1], ["xs", 2]]
+
+
+def test_a_bool_is_still_no_member_whose_value_is_a_number():
+    #* The bool rule stays: "yes" is read as True only through a member whose value is a bool.
+    @validate(coerce = True)
+    def pick(x: _Rank) -> None: ...
+
+    for value in (True, "yes", "true"):
+        with pytest.raises(InvalidDataError):
+            pick(value)

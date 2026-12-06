@@ -824,3 +824,83 @@ def test_reasons_through_the_compiled_wrapper_are_those_of_the_long_way(options)
         assert new == old, (args, kwargs)
         seen.update(kind for kind, *_ in (new[2] if new[0] == "error" else ()))
     assert {"type", "invalid"} <= seen
+
+
+# ── templates of wrong-type messages (0.2.2, PLAN_errors.md change 1) ───────────────────────────
+
+def _messages_of(fn: Any, values: list[Any]) -> list[str]:
+    out = []
+    for value in values:
+        with pytest.raises(InvalidDataError) as e:
+            fn(1, value)
+        out.append(str(e.value))
+    return out
+
+
+_WRONG = [2, 3.5, None, True, [1, 2], {"a": 1}, b"x", 2 + 1j, 10 ** 60, (1,), {1}, int, ..., range(3)]
+
+
+@pytest.mark.parametrize("colour", [False, pytest.param(True, marks = pytest.mark.colours)], ids = ["plain", "coloured"])
+def test_a_message_from_a_template_is_the_one_made_in_full(colour):
+    #* The template is the head and the value's type, kept by (parameter, type, colours, owner):
+    #* every message made from it, for each value of the type, is the one put together in full.
+    from enforced._validator import _messages
+    from enforced._validator._container import TypeContainer
+    (pv.turn_colours_on if colour else pv.turn_colours_off)()
+    try:
+        @validate
+        def f(a: int, b: str) -> None: ...
+
+        f(1, "x")
+        for _ in range(3):                                          # the first round makes the templates, the others read them
+            seen = _messages_of(f, _WRONG)
+            for value, message in zip(_WRONG, seen):
+                container = TypeContainer(f.__wrapped__, "b", value, str)
+                full = _messages.type_head(container) + _messages.type_tail(value)
+                assert message.endswith(full), (value, message, full)
+        checker = f.__globals__["_pv_checker"]
+        assert sum(key[0] == "template" for key in checker.heads) == len({type(v) for v in _WRONG})
+        assert ("\x1b[" in seen[0]) is colour
+    finally:
+        pv.turn_colours_off()
+
+
+def test_templates_are_bounded_and_the_messages_still_right():
+    from enforced._validator import _checker
+    values = [type(f"T{i}", (), {"__repr__": lambda self: "t"})() for i in range(_checker._HEADS_MAX + 20)]
+
+    @validate
+    def f(a: int, b: str) -> None: ...
+
+    globals().update({type(v).__name__: type(v) for v in values})   # classes their module holds: templates may name them
+    try:
+        f(1, "x")
+        for value in values:
+            with pytest.raises(InvalidDataError) as e:
+                f(1, value)
+            assert _plain_text(e.value).endswith(f"got type '{__name__}.{type(value).__name__}' (Value: t)")
+        assert len(f.__globals__["_pv_checker"].heads) <= _checker._HEADS_MAX
+    finally:
+        for value in values:
+            globals().pop(type(value).__name__, None)
+
+
+def test_a_template_never_keeps_the_class_of_a_wrong_value_alive():
+    import gc
+    import weakref
+
+    @validate
+    def f(a: int, b: str) -> None: ...
+
+    alive = []
+    for i in range(40):
+        Local = type(f"Local{i}", (), {})
+        with pytest.raises(InvalidDataError) as e:
+            f(1, Local())
+        assert f"got type '{__name__}.Local{i}'" in _plain_text(e.value)
+        alive.append(weakref.ref(Local))
+        del Local, e
+    for _ in range(3):
+        gc.collect()
+    assert sum(ref() is not None for ref in alive) == 0
+    assert not any(key[0] == "template" and key[2].__name__.startswith("Local") for key in f.__globals__["_pv_checker"].heads)

@@ -1718,6 +1718,28 @@ class CTotalFrozen:
     total: float = field(init=False, default=0)
 
 
+class SimRank(enum.Enum):
+    ONE = 1
+    TWO = 2
+
+class SimToggle(enum.Enum):
+    ON = True
+    OFF = False
+
+@validate(coerce = True)
+def c_rank(r: SimRank, t: SimToggle = SimToggle.OFF) -> tuple: return r, t
+
+@validate(coerce = True, deep = True)
+def c_ranks(rs: list[SimRank]) -> list: return rs
+
+section("phase 4 · an Enum member from the text of its value (0.2.2)")
+expect_value("'2' -> SimRank.TWO: text read as the member value's type",   (SimRank.TWO, SimToggle.OFF), c_rank, "2")
+expect_value("'yes' -> SimToggle.ON: the bool spellings",                   (SimRank.ONE, SimToggle.ON), c_rank, "1", "yes")
+expect_value("list[SimRank] from ['1', '2']",                               [SimRank.ONE, SimRank.TWO], c_ranks, ["1", "2"])
+expect_message("by value only: a name is refused, as in 0.2.1",            ("expected type: '__main__.SimRank', got type 'str' (Value: 'ONE')",), c_rank, "ONE")
+expect_paths("a failing item named by its place",                           ["rs[1]"], c_ranks, ["1", "1.0"])
+
+
 section("phase 4 · dataclass conversion")
 _cp = CPoint(1)
 expect_value("init: int -> float",                   1.0, lambda: _cp.x)

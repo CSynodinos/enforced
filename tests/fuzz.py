@@ -408,7 +408,7 @@ BY_CLASS: dict[type, list[Any]] = {
     bool: [True, False, 1, 0, "yes", "no"], bytes: [b"x", "x"], complex: [1j, 2, 1.5], type(None): [None],
     list: [[], [1], (1, 2)], dict: [{}, {"a": 1}], tuple: [(), (1, "a"), [1]], set: [set(), {1}, [1]],
     frozenset: [frozenset({1}), {1}], Animal: [Animal(), Dog()], Dog: [Dog(), Animal()], Color: [Color.RED, "red", "nope"],
-    Level: [Level.LOW, 1], type: [int, str, Dog, bool, Color, Shape, 5], object: [1, "a", None, Dog()],
+    Level: [Level.LOW, 1, "1", "LOW"], type: [int, str, Dog, bool, Color, Shape, 5], object: [1, "a", None, Dog()],
     Path: [Path("a/b"), PurePosixPath("a/b"), "a/b"], numbers.Number: [1, 1.5, 1j, True, "1"],
     KeysView: [{}.keys(), {"a": 1}.keys(), OrderedDict(a = 1).keys(), {}.items(), ["a"]],
     collections.ChainMap: [collections.ChainMap({"a": 1}, {"b": 2.5}), collections.ChainMap({"a": 1.5}),
