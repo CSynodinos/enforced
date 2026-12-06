@@ -4,6 +4,16 @@ All notable changes to enforced. The format follows [Keep a Changelog](https://k
 the project uses [semantic versioning](https://semver.org/) (before 1.0, a minor or patch release may still change
 the API; such changes are listed under **Changed** and marked **breaking**).
 
+## [0.2.3] - 2026-12-06
+
+### Fixed
+
+- **A first call from several threads at once could fail with `TypeError: argument of type 'NoneType' is not
+  iterable`.** When two threads made the first call to one checked function, both prepared its checker, and the
+  second cleared the layout of the checks (`kw_plan`, `required_at`) while the first was reading it. Now nothing is
+  cleared before it is laid out again; both lay out the same. Seen on Python 3.13 in the simulation's thread check
+  (`validate_record` from 8 threads), in about 1 run of 75; a test now holds it deterministically.
+
 ## [0.2.2] - 2026-12-06
 
 ### Added
@@ -157,6 +167,7 @@ No change to what a call does or returns.
 The releases up to 0.1.3 have no changelog entries: see the
 [tags](https://github.com/CSynodinos/enforced/tags) for their code.
 
+[0.2.3]: https://github.com/CSynodinos/enforced/compare/v0.2.2...v0.2.3
 [0.2.2]: https://github.com/CSynodinos/enforced/compare/v0.2.1...v0.2.2
 [0.2.1]: https://github.com/CSynodinos/enforced/compare/v0.2.0...v0.2.1
 [0.2.0]: https://github.com/CSynodinos/enforced/compare/v0.1.4...v0.2.0
