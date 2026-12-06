@@ -3587,11 +3587,17 @@ def test_short_repr_formats_only_what_it_shows():
     "x" * 200, "it's" + "y" * 200, 'say "hi"' + "z" * 200, "a" * 50 + "'", "a" * 50 + "'\"", "\n\t\\é" * 30,
     b"x" * 200, b"it's" + b"y" * 99, bytearray(b"ab" * 99), [b"x" * 99, "y" * 99], ("a" * 39, 1), ("a" * 38, 1),
     [1.5, None, True, 2j, ..., int, len], {(1, 2): [3]}, [{"a": "b" * 40}], collections.deque(range(99)), range(10**9),
+    0, -7, 10**60, -(10**45), 1.5, -0.0, float("nan"), 1e300, True, False, None, 3 + 4j, complex(1e200, -1e200),
     ])
 def test_short_repr_is_the_start_of_repr(value):
     for limit in (20, 30, 37, 38, 39, 40, 41, 60, 80):
         full = repr(value)
         assert _text.short_repr(value, limit) == (full if len(full) <= limit else full[:limit - 3] + "...")
+
+
+def test_short_repr_of_an_int_too_long_to_print():
+    #* A number's repr is taken at once (0.2.2): one Python won't print is still no crash.
+    assert _text.short_repr(10 ** 5000) == "<unrepresentable int>"
 
 
 def test_short_repr_of_values_that_contain_themselves_or_cannot_be_shown():

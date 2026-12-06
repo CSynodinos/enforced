@@ -24,6 +24,7 @@ to be safe. Similar to pydantic's lax mode. Coercion includes conversion.
     int, float   -> bool                      (0 and 1 only)
     str <-> bytes                             (UTF-8)
     value        -> Enum member               (Color("red") -> Color.RED)
+    str          -> Enum member               the text of a member's value, read as its type ("1" -> Level.ONE)
     list, tuple, set, frozenset -> each other
 
 **TypeModel** targets (`Email`, `Port` ...) are built from a raw value of their base type
@@ -288,11 +289,29 @@ def _coercion_for(target: Any) -> Converter | None:
         #* Level(True) finds the member whose value is 1, because True == 1. A bool is no number
         #* anywhere else here, so it is only taken where a member's own value is a bool.
         bools = any(type(member.value) is bool for member in target)
+        #* Text that is no member's value is read as each member value's type, in the members' order, by
+        #* that type's own coercion (0.2.2, PLAN_enum_text.md): "1" -> 1 -> Level.ONE. By value only, never
+        #* by name. A type without a coercion from text (a tuple, a class of the user's) is skipped.
+        readers = tuple(read for read in (_coercion_for(kind) for kind in dict.fromkeys(type(member.value) for member in target)
+                                          if kind is not str) if read is not None)
 
         def to_member(value: Any) -> Any:
             if type(value) is bool and not bools:
                 return FAILED
-            return made(value)
+            if type(value) is not str or not readers:
+                return made(value)
+            try:
+                return made(value)
+            except (TypeError, ValueError):
+                pass
+            for read in readers:
+                try:
+                    converted = read(value)
+                    if converted is not FAILED:
+                        return made(converted)
+                except (TypeError, ValueError, ArithmeticError):
+                    continue
+            return made(value)                  # none: refused by the class, as before
         return to_member
 
     if _in_mro(target, "datetime", "datetime"):

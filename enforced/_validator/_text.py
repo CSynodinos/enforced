@@ -111,10 +111,14 @@ def short_repr(value: Any, limit: int = 40) -> str:
     built-in container isn't formatted in full to get there (see ``bounded_repr``).
     """
     try:
-        text = bounded_repr(value, limit)
+        #* A number, a bool, None: its repr is the answer (cut below if it is long), without bounded_repr's tests.
+        text = repr(value) if type(value) in _PLAIN_REPR else bounded_repr(value, limit)
     except Exception:
         text = f"<unrepresentable {type(value).__name__}>"
     return text if len(text) <= limit else text[:limit - 3] + "..."
+
+
+_PLAIN_REPR = frozenset({int, float, bool, type(None), complex})
 
 
 #* The built-in containers a message may meet with millions of items: (opening, closing, what it

@@ -10,7 +10,7 @@ from .utils import protect, unwrap_protected, Ok, Err
 from dataclasses import field, asdict
 
 
-__version__ = "0.2.1"
+__version__ = "0.2.2"
 
 
 #* What the package offers. Type checkers read this list too: in a package that ships ``py.typed``,

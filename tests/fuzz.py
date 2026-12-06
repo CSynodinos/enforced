@@ -408,7 +408,7 @@ BY_CLASS: dict[type, list[Any]] = {
     bool: [True, False, 1, 0, "yes", "no"], bytes: [b"x", "x"], complex: [1j, 2, 1.5], type(None): [None],
     list: [[], [1], (1, 2)], dict: [{}, {"a": 1}], tuple: [(), (1, "a"), [1]], set: [set(), {1}, [1]],
     frozenset: [frozenset({1}), {1}], Animal: [Animal(), Dog()], Dog: [Dog(), Animal()], Color: [Color.RED, "red", "nope"],
-    Level: [Level.LOW, 1], type: [int, str, Dog, bool, Color, Shape, 5], object: [1, "a", None, Dog()],
+    Level: [Level.LOW, 1, "1", "LOW"], type: [int, str, Dog, bool, Color, Shape, 5], object: [1, "a", None, Dog()],
     Path: [Path("a/b"), PurePosixPath("a/b"), "a/b"], numbers.Number: [1, 1.5, 1j, True, "1"],
     KeysView: [{}.keys(), {"a": 1}.keys(), OrderedDict(a = 1).keys(), {}.items(), ["a"]],
     collections.ChainMap: [collections.ChainMap({"a": 1}, {"b": 2.5}), collections.ChainMap({"a": 1.5}),
@@ -1692,6 +1692,9 @@ def main() -> None:
                         help = "no baseline: check on the working tree alone what must hold in any version")
     parser.add_argument("--dump", metavar = "FILE", help = "write the outcomes to this file, to compare with another Python's")
     parser.add_argument("--compare-dumps", nargs = 2, metavar = "FILE", help = "compare two dumps; fails where an outcome differs")
+    parser.add_argument("--compile-after", type = int, default = 1, metavar = "N",
+                        help = "with --dump: compile a wrapper at its call N (default 1, as in every mode); a large N keeps "
+                               "every wrapper on the general path, so two dumps compare the tiers")
     parser.add_argument("--baseline", metavar = "DIR", help = "a copy of the package to compare with (default: tests/.baseline)")
     parser.add_argument("--ref", metavar = "REV", help = "compare with the package at this git revision, e.g. HEAD")
     parser.add_argument("--cases", type = int, default = 50_000, metavar = "N", help = "values to compare (default: 50000)")
@@ -1711,8 +1714,11 @@ def main() -> None:
     if args.compare_dumps:
         compare_dumps(*args.compare_dumps, args.show)
         return
+    if args.compile_after != 1 and not args.dump:
+        sys.exit("--compile-after is for --dump only: the other modes compile at the first call")
     compile_at_once(enforced)
     if args.dump:
+        sys.modules["enforced._environment"].COMPILE_AFTER = args.compile_after
         dump_outcomes(enforced, args.dump, args.cases, args.seed)
         return
     if args.properties:

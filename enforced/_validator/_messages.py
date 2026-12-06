@@ -131,8 +131,12 @@ def missing_msg(fn: Callable[..., Any], missing: tuple[str, ...], record: dict[s
     return f"Missing required {noun} for {describe_origin(fn)}: {names}{hint}"
 
 
-def parameter_type_error_msg_factory(container: TypeContainer, is_default: bool = False,
-                                      root: str | None = None, raw: bool = True) -> "ErrorMessage":
+def parameter_type_error_msg_factory(
+    container: TypeContainer,
+    is_default: bool = False,
+    root: str | None = None,
+    raw: bool = True
+    ) -> "ErrorMessage":
     return type_head(container, is_default, root, raw) + type_tail(container._input_object)
 
 
@@ -163,6 +167,12 @@ def type_tail(given: Any) -> str:
     """What follows ``type_head``: the value's type and the value."""
     yellow, unyellow, red, unred, green, ungreen = (_STYLES or _styles()) if colours_on() else _NO_STYLES
     return f"{red}{type_name(type(given))}{unred} (Value: {red}{short_repr(given)}{unred})"
+
+
+def type_tail_parts(cls: type) -> tuple[str, str]:
+    """``type_tail`` of a value of ``cls`` around its ``short_repr``: the same for every value of the class."""
+    yellow, unyellow, red, unred, green, ungreen = (_STYLES or _styles()) if colours_on() else _NO_STYLES
+    return f"{red}{type_name(cls)}{unred} (Value: {red}", f"{unred})"
 
 
 _STYLES: tuple[str, ...] = ()

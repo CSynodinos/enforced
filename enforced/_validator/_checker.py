@@ -5,7 +5,9 @@ from ._container import matches_type, TypeContainer, TypeUnion
 from ._defaults import check_defaults, IN_PLACE, PASSED, copy_with_defaults
 from ._errors import pending_error, Problem, retype, said_error, step, InvalidDataError, WarnAs, warn_of
 from .._colours import colours_on
-from ._messages import invalid_head, invalid_tail, missing_msg, only_instances, type_head, type_tail
+from ._lifetime import can_go
+from ._messages import invalid_head, invalid_tail, missing_msg, only_instances, type_head, type_tail, type_tail_parts
+from ._text import short_repr
 from ._text import OWNER_ATTR
 from ._problems import type_problem, validation_error_factory, value_problems
 from ._scope import resolver
@@ -82,7 +84,7 @@ class PreparedChecker:
         #* ``error = ...``: the class of every error this checker raises (checked by the API that was
         #* given it: ``check_error_type``). Read where an error is made, never on a valid call.
         self.error = error
-        self.heads: dict[tuple[Any, ...], str] | None = None      # see ``_head``
+        self.heads: dict[tuple[Any, ...], Any] | None = None      # see ``_head``: heads, and templates (``_render_type``)
 
         self.fn = fn
         self.convert = convert
@@ -822,7 +824,7 @@ class PreparedChecker:
 _HEADS_MAX = 64
 
 
-def _head(checker: PreparedChecker, key: tuple[Any, ...], make: Callable[[], str]) -> str:
+def _head(checker: PreparedChecker, key: tuple[Any, ...], make: Callable[[], Any]) -> Any:
     """The head under ``key`` (which includes whether colours are on, and the function's owner), made once."""
     heads = checker.heads
     if heads is None:
@@ -851,12 +853,31 @@ def _only_a_type(quick: TypeContainer, value: Any, allow_subclass: bool) -> bool
 
 
 def _render_type(problem: Problem, checker: PreparedChecker) -> str:
-    """The text of a wrong-type problem that ``_problem`` made from a plan entry (``Problem.__str__`` calls it)."""
+    """
+    The text of a wrong-type problem that ``_problem`` made from a plan entry (``Problem.__str__`` calls it).
+    Of a value whose class can't go, the whole message but the value's ``repr`` is kept, by that class: a
+    template, so a message of a shape seen before is a dictionary read, the ``repr`` and a join. A class
+    that can go (made at run time) is never part of a key: the checker would keep it alive.
+    """
+    fn, name, value = checker.fn, problem.parameter, problem.value
+    on, owner = colours_on(), getattr(fn, OWNER_ATTR, None)
+    cls = type(value)
+    if can_go(cls):
+        return _type_head(problem, checker, on, owner) + type_tail(value)
+    heads = checker.heads
+    template = None if heads is None else heads.get(("template", name, cls, on, owner))
+    if template is None:
+        opening, closing = type_tail_parts(cls)
+        template = (_type_head(problem, checker, on, owner) + opening, closing)
+        _head(checker, ("template", name, cls, on, owner), lambda: template)              # type: ignore[arg-type, return-value]
+    return template[0] + short_repr(value) + template[1]
+
+
+def _type_head(problem: Problem, checker: PreparedChecker, on: bool, owner: Any) -> str:
     fn, name = checker.fn, problem.parameter
-    key = ("type", name, colours_on(), getattr(fn, OWNER_ATTR, None))
-    head = _head(checker, key, lambda: type_head(TypeContainer(fn, name, problem.value, problem.annotation), False, None,
-                                                 checker.convert or checker.coerce))
-    return head + type_tail(problem.value)
+    return _head(checker, ("type", name, on, owner),
+                 lambda: type_head(TypeContainer(fn, name, problem.value, problem.annotation), False, None,
+                                   checker.convert or checker.coerce))
 
 
 def _render_invalid(problem: Problem, checker: PreparedChecker) -> str:
