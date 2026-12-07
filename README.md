@@ -37,7 +37,7 @@ Decorate a function, a class or a dataclass, and its type hints are checked on e
 - 🧩 **Drop-in dataclass.** Swap `from dataclasses import dataclass` for `from enforced import dataclass`.
 - 📦 **No dependencies**: coloured messages come from the optional `enforced[colour]` extra (clitint, which has none either), and it is fully typed for mypy, pyright and your editor.
 
-**Contents:** [Install](#install) · [Functions](#functions) · [Classes](#classes) · [Dataclasses](#dataclasses) · [Validated values](#validated-values) · [Conversion](#conversion-and-coercion) · [Collections](#checking-collection-items) · [Errors](#errors) · [Dispatch](#dispatch) · [More](#more-utilities) · [Options](#options) · [Compared](#compared-with-beartype-and-pydantic) · [Performance](#performance) · [Limitations](#limitations)
+**Contents:** [Install](#install) · [Functions](#functions) · [Classes](#classes) · [Dataclasses](#dataclasses) · [Validated values](#validated-values) · [Conversion](#conversion-and-coercion) · [Collections](#checking-collection-items) · [Errors](#errors) · [Dispatch](#dispatch) · [More](#more-utilities) · [Options](#options) · [One set of options](#one-set-of-options-for-a-library) · [Compared](#compared-with-beartype-and-pydantic) · [Performance](#performance) · [Limitations](#limitations)
 
 ## Install
 
@@ -301,7 +301,7 @@ wait("soon")            # InvalidDataError: invalid 'Timeout': write it as 30s, 
 wait(300)               # InvalidDataError: expected type: 'Timeout' | 'str', got type 'int'
 ```
 
-Type converters are a common pattern (click's `ParamType`, `argparse(type=...)`, attrs converters, pydantic's validators). What `Transform` does differently: **both types are in the annotation, and both are checked.** The raw value is tested against `In` before the hook runs and the result against `Out` after it. Items are included (`Transform[list[str], Config]` refuses `["a", 1]`), whatever the function's options. A hook that returns the wrong thing is a bug in the hook, and a plain `TypeError` says so.
+Type converters are a common pattern (click's `ParamType`, `argparse(type=...)`, attrs converters, pydantic's validators). What `Transform` does differently: **both types are in the annotation, and both are checked.** The raw value is tested against `In` before the hook runs and the result against `Out` after it. Items are included (`Transform[list[str], Config]` refuses `["a", 1]`), whatever the function's options. What the hook returns is converted as a return value is (`10` for an `Out` of `float` is `10.0`, items included; text is never parsed). A hook that still returns the wrong thing is a bug in the hook, and a plain `TypeError` says so.
 
 The other libraries trust the converter, `Transform` does not. And the wait function receives the `Timeout`, not a bare `timedelta`, so static checkers see the truth: the parameter is what the annotation says at the callsite.
 
@@ -309,6 +309,46 @@ The other libraries trust the converter, `Transform` does not. And the wait func
 - **The hook refuses with `ValueError(reason)`**, as a model's `clean` does. A `TypeError` or `ArithmeticError` it raises is a refusal too, named in the message (`invalid 'Timeout': TypeError: ...`); anything else propagates. Where `In` is a model or another `Transform` (`Transform[Email, str]`), a refused raw value reads `invalid 'Domain': Email refused it: ...`. Keep the hook pure: it can run for a value that is then refused.
 - **Instances are frozen**: `value` can't be reassigned, though what it holds may change (a `BytesIO` does). They compare and hash by class and value, pickle with their value (the hook isn't run again), and `to_json` writes the value.
 - `Timeout.__input_type__` and `Timeout.__output_type__` are the two types. A base may leave one open (`class Parsed(Transform[str, T])`) for its subclasses to fill in.
+
+**A hook that returns no `Out`** raises what the class's `wrong_output` gives: by default that `TypeError`. A library whose users write another method (here `parse`) can name it, with an error of its own:
+
+```python
+from enforced import Transform, validate
+
+
+class UsageError(Exception):
+    pass
+
+
+class TextTransform[T](Transform[str, T]):
+    @classmethod
+    def parse(cls, text: str) -> T:
+        raise NotImplementedError
+
+    @classmethod
+    def transform(cls, raw: str) -> T:
+        return cls.parse(raw)
+
+    @classmethod
+    def wrong_output(cls, raw: str, out: object, expected: str) -> BaseException:
+        return UsageError(f"{cls.__name__}.parse must return {expected}, not {type(out).__name__}")
+
+
+class Count(TextTransform[int]):
+    @classmethod
+    def parse(cls, text: str) -> int:
+        return text                     # the bug: text, not a number
+
+
+@validate
+def repeat(times: Count) -> int:
+    return times.value
+
+
+repeat("3")             # UsageError: Count.parse must return int, not str
+```
+
+It is told the raw value, what the hook returned and `Out` as messages show it, and is called on that failure only. What it returns (or raises) reaches the caller as it is, wherever the class is met, whatever its class: never taken for a refused value, not even a `ValueError`.
 
 A raw value that isn't an `In` yet is made one first, under the function's options, and then handed to the hook. Made directly (`Seconds(2)`) the class converts as the default options do, but never parses:
 
@@ -838,6 +878,7 @@ checkout("42x")         # ShopWarning: still an InvalidDataWarning, and the call
 | `deep` | `False` | Check items inside collections |
 | `on_error` | `"raise"` | `"warn"`: warn and go ahead |
 | `error` | `InvalidDataError` | The class of every error raised |
+| `warning` | `InvalidDataWarning` | The class `on_error="warn"` issues |
 | `check_assignment` | `True` | Dataclasses and `@enforce` classes: check assignments to annotated attributes |
 | `check_methods` | `True` | Dataclasses: check the class's methods |
 
@@ -850,6 +891,49 @@ checkout("42x")         # ShopWarning: still an InvalidDataWarning, and the call
 | `CLITINT_COLOURS_OFF=1` | `turn_colours_off()` | Plain messages (`NO_COLOR` and `FORCE_COLOR` are honoured too). Only with clitint (`enforced[colour]`): without it every message is plain already |
 
 From code, the off switch applies to what is decorated **after** it.
+
+## One set of options for a library
+
+A library built on enforced passes the same options everywhere: its own error class, `coerce`, `deep`. `with_options` takes them once and gives back a set whose methods are enforced's APIs with those options filled in:
+
+```python
+from datetime import timedelta
+import enforced
+from enforced import InvalidDataError
+from enforced.data_types import Port
+
+
+class ConfigError(InvalidDataError):
+    pass
+
+
+encore = enforced.with_options(error = ConfigError, coerce = True)
+
+
+@encore.dataclass(frozen = True)          # dataclass options are given at the call, as always
+class Settings:
+    port: Port
+    timeout: timedelta
+
+
+@encore.validate(check_return = True)     # one option added for this function; the rest are the set's
+def load(port: str, timeout: str) -> Settings:
+    return Settings(port, timeout)
+
+
+load("8080", "30s")     # -> Settings(port=Port(8080), timeout=datetime.timedelta(seconds=30))
+load("0", "30s")        # ConfigError: invalid 'Port'
+
+strict = encore.with_options(coerce = False)    # a second set, made from the first
+strict                  # -> EnforcedOptions(coerce=False, error=ConfigError)
+```
+
+- **Every API is there:** `validate`, `enforce` (and `encore.enforce.exempt`), `enforce_class`, `dataclass`, `make_dataclass`, `validate_function`, `validate_record`, `dispatch`, `dispatchmethod`, and `encore.Enforced`, a base class whose subclasses inherit the set's options.
+- **Precedence:** an option given at the call wins over the set's, and the set's over enforced's defaults. A record of `validate_record` keeps its own keys. An option an API doesn't take is left out for it: `dispatch` has no `coerce` or `deep`.
+- **It carries** the options in the table above. **It doesn't carry** what is process-wide (`turn_validation_off()`, `set_compile_after()`, the colours, and their variables), nor the options that shape one dataclass (`frozen`, `slots`, `kw_only` ...).
+- **It is not a global setting.** Only code that goes through the set gets its options: two libraries in one program each have their own, and neither changes what the other raises. So it is no context manager either.
+- **It is a value:** checked where it is made (a wrong option fails on that line), never changed after (`with_options` on it makes another), equal to any set with the same options, and its `repr` shows the options it was given.
+- **It costs nothing per call:** a method makes exactly what the plain API makes.
 
 ## Compared with beartype and pydantic
 
@@ -897,6 +981,7 @@ A function called 64 times gets a wrapper generated for its exact signature: one
 - `@dataclasses.dataclass(frozen=True)` over an `Enforced` class, or above `@enforce`, is refused by `dataclasses` (`Cannot overwrite attribute __setattr__`): pass `check_assignment=False`, or use enforced's `@dataclass`.
 - mypy and pyright report a valid call through an instance of a `dispatchmethod` above `@staticmethod`: both take the first parameter for `self`. `plain = dispatchmethod(staticmethod(fn))` is typed correctly.
 - pydantic ignores enforced's `Annotated` checks, and refuses its `TypeModel`s in a model.
+- mypy (2.4) reads `dataclass_transform` only on a function it can name, and takes no expression as a base class: `@encore.dataclass` builds no `__init__` for it, and `class Model(encore.Enforced)` is an error. pyright reads both. For mypy, a library can write `dataclass` as a function of its own (`@dataclass_transform()` over a function that returns `encore.dataclass(cls, **options)`), and `class Base(Enforced, coerce=True, ...)` for the base.
 - A function's first 63 calls are 0.2 to 0.5 µs slower, before its wrapper is compiled.
 
 ## Development

@@ -144,6 +144,66 @@ def test_without_the_switch_the_same_program_is_stopped_at_its_first_mistake(val
     assert "InvalidDataError" in done.stderr and "For parameter owner of <Class Account>: expected type: 'str'" in done.stderr
 
 
+#* The same through a set (0.3.0): its methods are the plain APIs, which ask the switch themselves.
+SET_PROGRAM = """
+    import dataclasses
+    from enforced import InvalidDataError, with_options
+
+    class ShopError(InvalidDataError):
+        pass
+
+    encore = with_options(error = ShopError, check_return = True, deep = True)
+
+    def plain(x: int) -> int:
+        return x
+    checked = encore.validate(plain)
+
+    @encore.enforce
+    class Account:
+        balance: int = 0
+        def __init__(self, owner: str) -> None:
+            self.owner = owner
+
+    class Later:
+        def m(self, x: int) -> int: return x
+
+    class Model(encore.Enforced):
+        def m(self, x: int) -> int: return x
+
+    @encore.dataclass(frozen = True)
+    class Point:
+        x: int
+
+    @encore.dispatch
+    def kind(x) -> str: return "other"
+    @kind.register
+    def _(x: int, y: int = 0) -> str: return f"int {y}"
+
+    class Host:
+        @encore.dispatchmethod
+        def which(self, x) -> str: return "other"
+
+    account = Account(5)
+    account.balance = "rich"
+    out = [
+        checked is plain, checked("a"), account.owner, account.balance, encore.enforce_class(Later) is Later, Later().m("b"),
+        Model().m("c"), dataclasses.is_dataclass(Point), Point("d").x, encore.make_dataclass("Made", [("n", int)])("e").n,
+        encore.validate_function(plain, ("f",)), encore.validate_record({"object_name": "g", "record": {"x": int}, "args": ["h"]}),
+        kind(1, "i"), Host().which(1),
+        ]
+    print(out)
+    """
+
+
+def test_with_the_switch_a_set_hands_back_what_it_was_given():
+    done = run(SET_PROGRAM, ENFORCED_VALIDATION_OFF = "1")
+    assert done.returncode == 0, done.stderr
+    assert done.stdout.strip() == "[True, 'a', 5, 'rich', True, 'b', 'c', True, 'd', 'e', 'f', (('h',), {}), 'int i', 'other']"
+    done = run(SET_PROGRAM)
+    assert done.returncode == 1
+    assert "ShopError" in done.stderr and "For parameter owner of <Class Account>: expected type: 'str'" in done.stderr
+
+
 def test_the_switch_is_read_when_enforced_is_imported():
     #* Set afterwards it changes nothing: what was decorated is checked, and stays so.
     done = run("""

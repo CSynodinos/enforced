@@ -4,7 +4,7 @@ from ._errors import InvalidDataError
 from ._messages import format_annotation
 from ._specs import SLOW, compile_converter, compile_spec, predicate
 from ._text import short_repr
-from ._type_conversion import FAILED, REJECTED, BrokenHook, HOOK_REFUSALS, refusal_text
+from ._type_conversion import FAILED, REJECTED, BrokenHook, HOOK_REFUSALS, hook_bug, mark_hook_bug, refusal_text
 from .._colours import formatter
 from typing import Any, Callable, ClassVar, ForwardRef, Generic, Self, TypeVar, get_args, get_origin
 from types import get_original_bases
@@ -106,24 +106,54 @@ class Transform(Generic[In, Out]):
         """Override: return what `raw` becomes, or raise ValueError with a reason."""
         raise NotImplementedError(f"{cls.__name__} doesn't define transform")
 
+    @classmethod
+    def wrong_output(cls, raw: In, out: object, expected: str) -> BaseException:
+        """
+        What is raised when `transform` returned something that isn't an `Out` (after converting it, as a
+        return value is): a bug in the subclass, not a wrong value. Override it to raise an error of your own,
+        e.g. one that names the method your users write. Called on that failure only.
+
+        Args:
+            raw: What `transform` was given (an `In`).
+            out: What it returned, refused.
+            expected: `Out` as enforced shows it in messages (`"int"`, `"list[float]"`).
+
+        Returns:
+            The exception to raise, as it is, whatever its class: no converter takes it for a refusal of the
+            value, not even a `ValueError` or a `TypeError`. Raising here works too. By default a `TypeError`:
+            `Parse.transform must return int, not str (Value: '7')`.
+        """
+        shown = formatter(
+            type(out).__name__,
+            #* red where the type is wrong, yellow where it is right and its items aren't (a generic's name stripped)
+            "bold_red" if type(out).__name__ != expected.split("[", 1)[0] else "bold_yellow",
+            )
+        return BrokenHook(
+            f"{formatter(cls.__qualname__, 'bold_yellow')}.transform must return {formatter(expected, 'bold_yellow')}, "
+            f"not {shown} (Value: {formatter(short_repr(out), 'bold_red')})"
+            )
+
     # ── the hooks enforced calls ──────────────────────────────────────────────
     @classmethod
     def __enforced_build__(cls, raw: Any) -> Self:
         """An instance of a `raw` that is an `In`: the hook, then its result against `Out`."""
-        out = cls.transform(raw)
-        del raw
-        test = _checks(cls)[1]
+        out: Any = cls.transform(raw)                   # an Out, or what converts to one
+        kept = _checks(cls)
+        test = kept[1]
         if test is not None and not test(out):
-            #* Hook bug caught
-            otp = _shown(cls.__output_type__)
-            # Colour tp red if type is wrong, otherwise colour yellow because type is right but inner values are wrong 
-            input_tp = formatter(
-                type(out).__name__, 'bold_red' if type(out).__name__ != otp.split("[", 1)[0] else 'bold_yellow' # split removes generic if any
-                )
-            raise BrokenHook(
-                f"{formatter(cls.__qualname__, 'bold_yellow')}.transform must return {formatter(otp, 'bold_yellow')}, "
-                f"not {input_tp} (Value: {formatter(short_repr(out), 'bold_red')})"
-                )
+            #* What the hook returned is converted as a return value is (0.3.0): the numeric tower and
+            #* the items with it, never parsed. `10` for an `Out` of `float` is `10.0`, as a parameter
+            #* annotated `float` takes it. Only then is it the hook's bug.
+            if kept[6] is _UNMADE:
+                kept[6] = compile_converter(kept[5], True, "Out", True, False, True, _resolver(cls))
+            converted = FAILED if kept[6] is None else kept[6](out)
+            if converted is not FAILED and test(converted):
+                out = converted
+            else:
+                #* The subclass's bug: what `wrong_output` gives is raised as it is, marked so that no
+                #* converter on the way takes it for a refusal of the value (`hook_bug`).
+                raise _wrong_output(cls, raw, out)
+        del raw
         self = object.__new__(cls)
         object.__setattr__(self, "value", out)
         return self
@@ -138,9 +168,9 @@ class Transform(Generic[In, Out]):
             return FAILED, None                         # no In: the usual type error
         try:
             return cls.__enforced_build__(value), None
-        except BrokenHook:
-            raise
         except HOOK_REFUSALS as e:
+            if hook_bug(e):
+                raise
             return FAILED, refusal_text(e)              # the reason shown in the error message
 
     @classmethod
@@ -196,6 +226,15 @@ def _restore(cls: "type[Transform[Any, Any]]", value: Any) -> Any:
     return self
 
 
+def _wrong_output(cls: Any, raw: Any, out: Any) -> BaseException:
+    """What `cls.wrong_output` gives, marked as the subclass's bug; what it raises instead, marked and raised."""
+    try:
+        return mark_hook_bug(cls.wrong_output(raw, out, _shown(cls.__output_type__)))
+    except BaseException as e:
+        mark_hook_bug(e)
+        raise
+
+
 def _open(side: Any) -> bool:
     """Whether a side still has a type variable in it (`Transform[str, T]`)."""
     return isinstance(side, TypeVar) or bool(getattr(side, "__parameters__", ()))
@@ -241,7 +280,8 @@ def _resolver(cls: type) -> Callable[[str], Any]:
 
 def _checks(cls: Any) -> list[Any]:
     """
-    `[test of In, test of Out, In's converter, In's converter with coerce, In]` of a class. Made at
+    `[test of In, test of Out, In's converter, In's converter with coerce, In, Out, Out's converter]`
+    of a class (the converters made at their first use). Made at
     the first use, not at the class statement: either side may name a class defined further down.
     Each test is the annotation's check with its items (`deep`); `None` means anything passes.
     """
@@ -263,6 +303,6 @@ def _checks(cls: Any) -> list[Any]:
             raise TypeError(f"{cls.__name__}: {name} is {_shown(side)}, which can't be resolved")
         sides.append(side)
         tests.append(predicate(spec))                   # type: ignore[arg-type]
-    kept = [tests[0], tests[1], _UNMADE, _UNMADE, sides[0]]
+    kept = [tests[0], tests[1], _UNMADE, _UNMADE, sides[0], sides[1], _UNMADE]
     setattr(cls, _CHECKS, kept)
     return kept

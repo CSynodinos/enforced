@@ -11,7 +11,7 @@ from ._container import (
 from ._errors import Problem, InvalidDataError, make_error
 from ._messages import format_annotation, only_instances, parameter_type_error_msg_factory, shape_message, shortened
 from ._text import break_trace_colouring
-from ._type_conversion import build_converter, BrokenHook, explains, FAILED, is_model, model_convert, refusal_of
+from ._type_conversion import build_converter, explains, FAILED, hook_bug, is_model, model_convert, refusal_of
 from typing import Any, Callable
 from functools import partial
 
@@ -147,9 +147,9 @@ def _invalid_reason(container: TypeContainer, allow_subclass: bool, convert: boo
             if is_model(target):
                 try:
                     _, reason = model_convert(target, value, coerce)
-                except BrokenHook:
-                    raise
-                except Exception:
+                except Exception as e:
+                    if hook_bug(e):
+                        raise
                     continue
                 if reason is not None:
                     return target, reason

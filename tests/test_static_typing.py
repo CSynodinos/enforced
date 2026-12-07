@@ -59,13 +59,13 @@ def _marked(marker: str) -> dict[int, str]:
 def test_mypy_reports_an_error_exactly_where_one_is_expected(mypy_output):
     reported = {number for number, messages in mypy_output.items() if any(m.startswith("error:") for m in messages)}
     expected = set(_marked("error"))
-    assert len(expected) == 34
+    assert len(expected) == 39
     assert reported == expected, {number: mypy_output[number] for number in reported ^ expected if number in mypy_output}
 
 
 def test_mypy_sees_the_type_of_what_is_decorated(mypy_output):
     expected = _marked("revealed")
-    assert len(expected) == 48
+    assert len(expected) == 57
     for number, text in expected.items():
         revealed = [m for m in mypy_output.get(number, []) if m.startswith("note: Revealed type is")]
         assert revealed, f"line {number}: mypy revealed nothing"
@@ -165,7 +165,10 @@ def test_the_overloads_with_options_are_all_found():
     assert {name for name, _ in _overloaded()} >= {
         "enforced._validator.api.validate", "enforced._validator.api._Enforce.__call__", "enforced._dataclass.api.dataclass",
         "enforced._dispatch.api.dispatch", "enforced._dispatch.api.dispatchmethod.__init__",
-        "enforced._dispatch.api.dispatchmethod.__get__"}
+        "enforced._dispatch.api.dispatchmethod.__get__",
+        "enforced._options.EnforcedOptions.validate", "enforced._options.EnforcedOptions.dataclass",
+        "enforced._options.EnforcedOptions.dispatch", "enforced._options.EnforcedOptions.dispatchmethod",
+        "enforced._options._EnforceWith.__call__"}
 
 
 def test_type_model_is_one_class_at_run_time_and_an_alias_for_a_checker():
@@ -197,10 +200,10 @@ def test_the_package_says_it_is_typed_and_what_it_exports():
 
     assert (Path(enforced.__file__).parent / "py.typed").is_file()
     assert sorted(enforced.__all__) == [
-        "Check", "Enforced", "Err", "InvalidDataError", "InvalidDataWarning", "Ok", "Transform", "TypeModel", "asdict", "dataclass", "dispatch", "dispatchmethod", "enforce", "enforce_class", "field",
+        "Check", "Enforced", "EnforcedOptions", "Err", "InvalidDataError", "InvalidDataWarning", "Ok", "Transform", "TypeModel", "asdict", "dataclass", "dispatch", "dispatchmethod", "enforce", "enforce_class", "field",
         "make_dataclass", "protect",
         "set_compile_after", "to_json", "turn_colours_off", "turn_colours_on", "turn_validation_off", "turn_validation_on",
-        "unwrap_protected", "validate", "validate_function", "validate_record", "validation_is_off"]
+        "unwrap_protected", "validate", "validate_function", "validate_record", "validation_is_off", "with_options"]
     assert all(hasattr(enforced, name) for name in enforced.__all__)
     #* Renamed on 2026-10-31 (the owner: the package does more than check types); nothing was released, so no alias.
     gone = ("typecheck", "typecheck_function", "typecheck_record", "turn_typecheck_off", "turn_typecheck_on", "typecheck_is_off")

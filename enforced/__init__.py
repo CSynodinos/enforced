@@ -7,10 +7,11 @@ from ._dispatch.api import dispatch, dispatchmethod
 from ._dataclass.api import dataclass, make_dataclass
 from ._colours import turn_colours_off, turn_colours_on
 from .utils import protect, unwrap_protected, Ok, Err
+from ._options import EnforcedOptions, with_options
 from dataclasses import field, asdict
 
 
-__version__ = "0.2.3"
+__version__ = "0.3.0"
 
 
 #* What the package offers. Type checkers read this list too: in a package that ships ``py.typed``,
@@ -18,6 +19,7 @@ __version__ = "0.2.3"
 __all__ = [
     "Check",
     "Enforced",
+    "EnforcedOptions",
     "Err",
     "Ok",
     "InvalidDataError",
@@ -44,4 +46,5 @@ __all__ = [
     "turn_validation_off",
     "turn_validation_on",
     "validation_is_off",
+    "with_options",
     ]

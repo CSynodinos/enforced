@@ -249,7 +249,7 @@ def expect_exact(desc: str, expected: Any, fn: Callable[..., Any], *args: Any, *
     if type(result) is type(expected) and result == expected and repr(result) == repr(expected):
         _passed("VALUE", desc)
     else:
-        clip = lambda v: (r := repr(v)) if len(r) <= 80 else r[:77] + "..."
+        clip = lambda v: r if len(r := repr(v)) <= 80 else r[:77] + "..."
         _failed("unexpected", desc, f"expected {clip(expected)}, got {clip(result)}")
 
 
@@ -4927,6 +4927,73 @@ expect_raises("... without a hook",                                lambda: types
 expect_raises("... with an __init__ of its own",                   lambda: types.new_class("TfInit", (_Transform[str, int],), exec_body = lambda ns: ns.update(__init__ = lambda self: None)), exc = TypeError)
 expect_raises("a base that is still generic makes nothing",        _Transform, "x", exc = TypeError)
 
+#* 0.3.0: what the hook returns is converted to Out (as a return value: never parsed) before it is a broken hook.
+def _tf_told(raw: Any) -> list[Any]:
+    """What `TfOwnError.wrong_output` was told when `raw` was made one."""
+    TfOwnError.told.clear()
+    try:
+        TfOwnError(raw)
+    except TfUsageError:
+        pass
+    return TfOwnError.told
+
+class TfCount(_Transform[str, float]):
+    @classmethod
+    def transform(cls, raw: str) -> float:
+        return len(raw)
+
+class TfRatios(_Transform[str, list[float]]):
+    @classmethod
+    def transform(cls, raw: str) -> list[float]:
+        return [1, 2]                                           # type: ignore[list-item]
+
+class TfText(_Transform[str, int]):
+    @classmethod
+    def transform(cls, raw: str) -> int:
+        return raw                                              # type: ignore[return-value]
+
+expect_exact("the hook's int for a float Out is converted",        (3.0, float), lambda: (TfCount("abc").value, type(TfCount("abc").value)))
+expect_exact("... and the items of a list with it",                [1.0, 2.0], lambda: TfRatios("x").value)
+expect_raises("... but text is never parsed: still a broken hook", TfText, "7", exc = TypeError)
+
+#* 0.3.0: wrong_output, a subclass's own error for a hook that returns no Out: raised as it is, wherever it is met.
+class TfUsageError(Exception):
+    pass
+
+class TfOwnError(_Transform[str, int]):
+    told: list[Any] = []
+
+    @classmethod
+    def transform(cls, raw: str) -> int:
+        if raw == "no":
+            raise ValueError("refused")
+        return raw                                              # type: ignore[return-value]
+
+    @classmethod
+    def wrong_output(cls, raw: str, out: object, expected: str) -> BaseException:
+        cls.told.append((raw, out, expected))
+        return TfUsageError(f"{cls.__name__}.parse must return {expected}")
+
+class TfOwnValueError(TfOwnError):
+    @classmethod
+    def wrong_output(cls, raw: str, out: object, expected: str) -> BaseException:
+        return ValueError("mine")
+
+@validate
+def tf_own(x: TfOwnError) -> Any:
+    return x
+
+@validate(deep = True)
+def tf_own_items(xs: list[TfOwnValueError]) -> Any:
+    return xs
+
+expect_raises("wrong_output: the subclass's own error, made directly", TfOwnError, "x", exc = TfUsageError)
+expect_raises("... from a checked parameter",                       tf_own, "x", exc = TfUsageError)
+expect_raises("... from validate_record, unwrapped",                validate_record, {"object_name": "f", "record": {"x": TfOwnError}, "args": ("x",)}, exc = TfUsageError)
+expect_raises("... a ValueError from an item, no refused value",    tf_own_items, ["x"], exc = ValueError)
+expect_value("... told the raw value, the output and Out",          [("y", "y", "int")], _tf_told, "y")
+expect_message("... a refusal by the hook is still a refused value", ("invalid 'TfOwnError': refused",), tf_own, "no")
+
 
 section("phase 7 · known issues (listed, never fail the run)")
 #* A bug that is known but not fixed yet goes here, stating the correct behaviour:
@@ -5490,6 +5557,105 @@ expect_value("name, docstring and __wrapped__ are the function's own", ("st_add"
 expect_value("inspect.signature shows the real parameters", "(a: int, b: int, c: int = 0) -> int", lambda: str(inspect.signature(st_add)))
 expect_value("a checked coroutine function is still one", True, inspect.iscoroutinefunction, st_async)
 expect_value("a checked function pickles by name",       True, lambda: pickle.loads(pickle.dumps(st_add)) is st_add)
+
+
+from enforced import EnforcedOptions, with_options                 # noqa: E402
+
+class LibError(InvalidDataError):
+    """A library's own error, given once to its set."""
+
+class LibWarning(InvalidDataWarning):
+    """... and its own warning."""
+
+#* One set for a whole library (0.3.0): its error and warning classes, parsing text, items checked.
+lib = with_options(error = LibError, warning = LibWarning, coerce = True, deep = True)
+
+@lib.dataclass(frozen = True)
+class LibSettings:
+    host: str
+    port: Port
+    retries: int = 3
+    tags: list[str] = field(default_factory = list)
+
+    def with_port(self, port: Port) -> "LibSettings":
+        return dataclasses.replace(self, port = port)
+
+@lib.validate(check_return = True)
+def lib_load(raw: dict[str, Any]) -> LibSettings:
+    return LibSettings(**raw)
+
+class LibModel(lib.Enforced):
+    limit: int = 0
+
+    def scaled(self, values: list[float], by: float = 2) -> list[float]:
+        return [value * by for value in values]
+
+class LibStrict(LibModel, coerce = False):
+    def take(self, n: int) -> int:
+        return n
+
+@lib.enforce
+class LibCache:
+    def put(self, key: str, size: int) -> int:
+        return size
+
+@lib.dispatch
+def lib_describe(value: object) -> str:
+    return "other"
+
+@lib_describe.register
+def _(value: int, unit: str = "") -> str:
+    return f"int{unit}"
+
+lib_strict = lib.with_options(coerce = False)
+lib_warn = lib.with_options(on_error = "warn")
+
+@lib_warn.validate
+def lib_hint(n: int) -> Any:
+    return n
+
+def lib_record(n: int, tags: list[int]) -> int:
+    return n + sum(tags)
+
+
+def _lib_issued(call: Callable[[], Any]) -> list[Any]:
+    import warnings
+    with warnings.catch_warnings(record = True) as seen:
+        warnings.simplefilter("always")
+        call()
+    return list(seen)
+
+
+section("phase 8 · a library with one set of options (with_options)")
+expect_exact("its dataclass parses text",                          (Port(8080), 5, ["a"]),
+             lambda: (lambda s: (s.port, s.retries, s.tags))(LibSettings("h", "8080", "5", ["a"])))
+expect_raises("... and raises the library's error",                LibSettings, "h", "99999", exc = LibError)
+expect_raises("... a frozen class given at the call",              lambda: setattr(LibSettings("h", 80), "host", "x"), exc = dataclasses.FrozenInstanceError)
+expect_exact("its methods are checked with the set's options",     Port(9000), lambda: LibSettings("h", 80).with_port("9000").port)
+expect_exact("a function, the set's options and its own",          LibSettings("h", Port(81), 3, ["x"]), lib_load, {"host": "h", "port": "81", "tags": ["x"]})
+expect_paths("... items checked (deep)",                           ["tags[0]"], lib_load, {"host": "h", "port": 80, "tags": [1]})
+expect_raises("... the library's error",                           lib_load, "raw", exc = LibError)
+expect_exact("a base for its classes",                             [2.0, 4.0], lambda: LibModel().scaled(["1", 2]))
+expect_raises("... an annotated attribute checked",                lambda: setattr(LibModel(), "limit", "many"), exc = LibError)
+expect_raises("... a class keyword wins over the set",             lambda: LibStrict().take("1"), exc = LibError)
+expect_exact("... the rest inherited",                             [3.0], lambda: LibStrict().scaled([1.5]))
+expect_exact("enforce through the set",                            7, lambda: LibCache().put("k", "7"))
+expect_exact("dispatch: the anchor never coerced, the rest is",    ("int1", "other", "int"), lambda: (lib_describe(1, "1"), lib_describe("1"), lib_describe(1)))
+expect_raises("... a wrong other parameter is the library's error", lib_describe, 1, ["m"], exc = LibError)
+expect_exact("validate_function through the set",                  6, lambda: lib.validate_function(lib_record, ("1", ["2", 3])))
+expect_exact("validate_record: the set fills what the record leaves out", ((1,), {}),
+             lambda: lib.validate_record({"object_name": "r", "record": {"n": int}, "args": ("1",)}))
+expect_raises("... and a key of the record wins",                  lambda: lib.validate_record({"object_name": "r", "record": {"n": int}, "args": ("1",), "coerce": False}), exc = LibError)
+expect_raises("a stricter set made from it",                       lambda: lib_strict.validate_function(lib_record, ("1", [])), exc = LibError)
+expect_value("... the first set unchanged",                        "EnforcedOptions(coerce=True, deep=True, error=LibError, warning=LibWarning)", repr, lib)
+expect_value("... and the new one says what it is",                "EnforcedOptions(coerce=False, deep=True, error=LibError, warning=LibWarning)", repr, lib_strict)
+expect_value("a warning of the library's class",                   ("x", ["For parameter n of <Function lib_hint>: expected type: 'int', got type 'str' (Value: 'x')"]),
+             _r11_warned, lambda: lib_hint("x"))
+expect_value("... of that class",                                  [LibWarning], lambda: (lambda w: [x.category for x in w])(_lib_issued(lambda: lib_hint("x"))))
+expect_value("two sets with the same options are equal",           True, lambda: lib == with_options(deep = True, warning = LibWarning, error = LibError, coerce = True))
+expect_raises("a set can't be changed",                            setattr, lib, "coerce", False, exc = AttributeError)
+expect_raises("a wrong option is refused where the set is made",   lambda: with_options(coerce = "yes"))
+expect_value("it is no global setting: the plain API is as it was", ["type:n"], problems_of, validate_function, lib_record, ("1", []))
 
 
 # ═════════════════════════════════════════════════════════════════════════════

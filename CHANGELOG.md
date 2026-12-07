@@ -4,6 +4,53 @@ All notable changes to enforced. The format follows [Keep a Changelog](https://k
 the project uses [semantic versioning](https://semver.org/) (before 1.0, a minor or patch release may still change
 the API; such changes are listed under **Changed** and marked **breaking**).
 
+## [0.3.0] - 08/12/2026
+
+### Added
+
+- **`with_options(...)`: one set of options for every API a library uses.** A library built on enforced passed
+  the same options (its error class, its warning class, `coerce`, `deep`) at every decorator. A set takes them once,
+  and its methods are enforced's APIs with them filled in:
+
+  ```python
+  encore = enforced.with_options(error = ConfigError, coerce = True)
+
+  @encore.validate
+  def load(path: Path, retries: int = 3) -> Settings: ...
+
+  @encore.dataclass(frozen = True)
+  class Settings: ...
+
+  strict = encore.with_options(coerce = False)      # a second set, made from the first
+  ```
+
+  Every API has its method (`validate`, `enforce` with `encore.enforce.exempt`, `enforce_class`, `dataclass`,
+  `make_dataclass`, `validate_function`, `validate_record`, `dispatch`, `dispatchmethod`), and `encore.Enforced` is a
+  base class whose subclasses inherit the set's options. An option given at the call wins over the set's, and the
+  set's over the defaults; an option an API doesn't take is left out for it (`dispatch` and `coerce`). It is not a
+  global setting: only code that goes through the set gets its options. The set (`EnforcedOptions`) is checked where
+  it is made, can't be changed, compares equal to a set with the same options, pickles, and is no context manager.
+  A method makes what the plain API makes: nothing is added to a call. mypy (unlike pyright) doesn't read
+  `@encore.dataclass` as a dataclass maker, nor `encore.Enforced` as a base (README, Limitations).
+
+- **`Transform.wrong_output(raw, out, expected)`: a subclass's own error for a hook that returns no `Out`.** It was
+  always enforced's `TypeError`, which names `transform` (`Count.transform must return int, not str`). A library
+  whose users write another method (kremy's `TextTransform.parse`) had to override the undocumented
+  `__enforced_build__` to say so. Now the class method is called with the raw value, what the hook returned and `Out`
+  as messages show it, and what it returns (or raises) is raised as it is: at a direct construction, a parameter,
+  `validate_record`, a dataclass field, an attribute, an item of a `deep` collection. No converter takes it for a
+  refused value, whatever its class. By default it is the same `TypeError` as before, and it is called on that
+  failure only: a hook that returns an `Out` costs nothing more. (One wrong call with `deep` on a list ran the hook
+  twice before the error was raised; it runs once now, the default error included.)
+
+### Changed
+
+- **What a `Transform`'s hook returns is converted to `Out`**, as a return value is: the numeric tower, items
+  included, never parsed. A hook that returned `10` for an `Out` of `Number` (or `float`) was refused as a broken
+  hook (`must return Annotated[float, isfinite], not int`), where a parameter annotated `Number` takes `10`; now the
+  instance holds `10.0`. A result that still isn't an `Out` (text for an `int`, a `bool` for an `int`) is the same
+  `TypeError` as before.
+
 ## [0.2.3] - 2026-12-06
 
 ### Fixed
@@ -167,6 +214,7 @@ No change to what a call does or returns.
 The releases up to 0.1.3 have no changelog entries: see the
 [tags](https://github.com/CSynodinos/enforced/tags) for their code.
 
+[0.3.0]: https://github.com/CSynodinos/enforced/compare/v0.2.3...v0.3.0
 [0.2.3]: https://github.com/CSynodinos/enforced/compare/v0.2.2...v0.2.3
 [0.2.2]: https://github.com/CSynodinos/enforced/compare/v0.2.1...v0.2.2
 [0.2.1]: https://github.com/CSynodinos/enforced/compare/v0.2.0...v0.2.1
