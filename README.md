@@ -4,6 +4,7 @@
 
 **Runtime validation for Python, from the annotations you already write.**
 
+[![PyPI](https://img.shields.io/pypi/v/enforced)](https://pypi.org/project/enforced/)
 ![Python 3.13+](https://img.shields.io/badge/python-3.13%2B-3776ab)
 ![No dependencies](https://img.shields.io/badge/dependencies-none-2ea44f)
 ![Typed](https://img.shields.io/badge/typed-mypy%20%7C%20pyright-blue)
