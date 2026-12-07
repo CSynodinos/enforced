@@ -338,6 +338,80 @@ def test_a_hook_that_returns_no_out_is_a_loud_type_error():
     assert str(error) == "Broken.transform must return int, not str (Value: 'x')"
 
 
+#* 0.3.0: what the hook returns is converted as a return value is (the numeric tower, items with it,
+#* never parsed) before it counts as no `Out`. `10` for `Number` was a broken hook, where a parameter
+#* annotated `Number` takes it.
+
+def test_what_the_hook_returns_is_converted_to_out(tier):
+    from enforced.data_types import Number
+
+    class Length(Transform[str, Number]):
+        @classmethod
+        def transform(cls, raw: str) -> Number:
+            return len(raw)
+
+    class Scores(Transform[str, list[float]]):
+        returned: list[Any] = []
+
+        @classmethod
+        def transform(cls, raw: str) -> list[float]:
+            made = [1, 2.5, 3]
+            cls.returned.append(made)
+            return made                                             # type: ignore[return-value]
+
+    class Wave(Transform[str, complex]):
+        @classmethod
+        def transform(cls, raw: str) -> complex:
+            return 2                                                # type: ignore[return-value]
+
+    length = Length("abc")
+    assert length.value == 3.0 and type(length.value) is float
+    scores = Scores("x")
+    assert scores.value == [1.0, 2.5, 3.0] and [type(v) for v in scores.value] == [float, float, float]
+    assert Scores.returned[0] == [1, 2.5, 3] and scores.value is not Scores.returned[0]     # a new list
+    assert Wave("x").value == 2 and type(Wave("x").value) is complex
+
+    @validate
+    def measure(item: Length) -> float:
+        return item.value
+
+    assert measure("abcd") == 4.0 and type(measure("abcd")) is float
+
+
+def test_what_the_hook_returns_is_never_parsed_and_a_bool_is_no_int(tier):
+    class Digits(Transform[str, int]):
+        @classmethod
+        def transform(cls, raw: str) -> int:
+            return raw                                              # type: ignore[return-value]  # the bug under test
+
+    class Flag(Transform[str, int]):
+        @classmethod
+        def transform(cls, raw: str) -> int:
+            return True
+
+    assert str(_raised(lambda: Digits("7"), TypeError)).endswith("Digits.transform must return int, not str (Value: '7')")
+    assert str(_raised(lambda: Flag("x"), TypeError)).endswith("Flag.transform must return int, not bool (Value: True)")
+
+    @validate(coerce = True)
+    def take(d: Digits) -> None: ...
+
+    #* Under the caller's coerce as well: that option is about the caller's value, not the hook's.
+    with pytest.raises(TypeError, match = "Digits.transform must return int, not str"):
+        take("7")
+
+
+def test_what_the_hook_returns_right_is_kept_as_it_is():
+    made: list[Any] = []
+
+    class Kept(Transform[str, list[int]]):
+        @classmethod
+        def transform(cls, raw: str) -> list[int]:
+            made.append([1, 2])
+            return made[-1]
+
+    assert Kept("x").value is made[0]
+
+
 # ── in a checked call ───────────────────────────────────────────────────────
 
 def test_a_raw_value_is_transformed_and_an_instance_passes(tier):
@@ -485,57 +559,59 @@ def test_another_exception_of_the_hook_is_a_bug_and_propagates(tier):
             shout("bug")
 
 
-def _broken_everywhere() -> list[tuple[str, Any]]:
-    @validate
-    def plain(b: Broken) -> Any: return b
+def _broken_everywhere(target: Any = None) -> list[tuple[str, Any]]:
+    target = Broken if target is None else target
 
     @validate
-    def default(b: Broken = "x") -> Any: return b                   # type: ignore[assignment]
+    def plain(b: target) -> Any: return b
 
     @validate
-    def optional(b: Broken | None) -> Any: return b
+    def default(b: target = "x") -> Any: return b                   # type: ignore[assignment]
 
     @validate
-    def union(b: int | Broken) -> Any: return b
+    def optional(b: target | None) -> Any: return b
+
+    @validate
+    def union(b: int | target) -> Any: return b
 
     @validate(deep = True)
-    def items(b: list[Broken]) -> Any: return b
+    def items(b: list[target]) -> Any: return b
 
     @validate(deep = True)
-    def mapping(b: dict[str, Broken]) -> Any: return b
+    def mapping(b: dict[str, target]) -> Any: return b
 
     @validate(deep = True)
-    def pair(b: tuple[int, Broken]) -> Any: return b
+    def pair(b: tuple[int, target]) -> Any: return b
 
     @validate(coerce = True)
-    def coerced(b: Broken) -> Any: return b
+    def coerced(b: target) -> Any: return b
 
     @validate(on_error = "warn")
-    def warned(b: Broken) -> Any: return b
+    def warned(b: target) -> Any: return b
 
     @validate(check_return = True)
-    def returned(x: Any) -> Broken: return x
+    def returned(x: Any) -> target: return x
 
     @dataclass
     class Field:
-        b: Broken
+        b: target
 
     @dataclass(deep = True)
     class Fields:
-        b: list[Broken]
+        b: list[target]
 
     @dataclass(frozen = True)
     class Frozen:
-        b: Broken
+        b: target
 
     @enforce
     class Plain:
-        b: Broken
+        b: target
 
         def __init__(self, b: Any) -> None:
             self.b = b
 
-        def method(self, b: Broken) -> Any:
+        def method(self, b: target) -> Any:
             return b
 
     def assign(cls: Any) -> Any:
@@ -543,7 +619,7 @@ def _broken_everywhere() -> list[tuple[str, Any]]:
         one.b = "x"
 
     @dispatch
-    def chosen(x: Any, b: Broken) -> Any: return b
+    def chosen(x: Any, b: target) -> Any: return b
 
     return [
         ("a parameter", lambda: plain("x")), ("a default", default), ("an optional", lambda: optional("x")),
@@ -553,7 +629,7 @@ def _broken_everywhere() -> list[tuple[str, Any]]:
         ("a frozen dataclass", lambda: Frozen("x")), ("an attribute", lambda: Plain("x")),
         ("a method", lambda: object.__new__(Plain).method("x")), ("a field assignment", lambda: assign(Field)),
         ("an attribute assignment", lambda: assign(Plain)), ("validate_function", lambda: validate_function(plain, ("x",))),
-        ("validate_record", lambda: validate_record({"object_name": "f", "record": {"b": Broken}, "args": ("x",), "kwargs": {}})),
+        ("validate_record", lambda: validate_record({"object_name": "f", "record": {"b": target}, "args": ("x",), "kwargs": {}})),
         ("a dispatched version", lambda: chosen(1, "x")),
         ]
 
@@ -567,6 +643,128 @@ def test_a_broken_hook_is_loud_wherever_it_is_met(tier, place):
             error = _raised(call, TypeError)
         assert not isinstance(error, InvalidDataError), label
         assert str(error) == "Broken.transform must return int, not str (Value: 'x')", label
+
+
+# ── wrong_output: a subclass's own error for a hook that returns no Out (0.3.0) ─────────
+
+class ParseError(Exception):
+    """A library's own error, of no class enforced knows: it must reach the caller as it is."""
+
+    def __init__(self, cls: type, raw: Any, out: Any, expected: str) -> None:
+        super().__init__(f"{cls.__name__}.parse must return {expected}, not {type(out).__name__}")
+        self.raw, self.out = raw, out
+
+
+class OwnError(Transform[str, int]):
+    seen: list[Any] = []
+
+    @classmethod
+    def transform(cls, raw: str) -> int:
+        if raw == "refuse":
+            raise ValueError("not a number")                        # a refused value: not the callback's
+        return int(raw) if raw.isdigit() else raw                   # type: ignore[return-value]  # the bug under test
+
+    @classmethod
+    def wrong_output(cls, raw: str, out: object, expected: str) -> BaseException:
+        cls.seen.append((cls, raw, out, expected))
+        return ParseError(cls, raw, out, expected)
+
+
+class OwnValueError(Transform[str, int]):
+    @classmethod
+    def transform(cls, raw: str) -> int:
+        return raw                                                  # type: ignore[return-value]
+
+    @classmethod
+    def wrong_output(cls, raw: str, out: object, expected: str) -> BaseException:
+        return ValueError(f"{cls.__name__}.parse returned {out!r}")
+
+
+class OwnTypeError(OwnValueError):
+    @classmethod
+    def wrong_output(cls, raw: str, out: object, expected: str) -> BaseException:
+        return TypeError(f"{cls.__name__}.parse returned {out!r}")
+
+
+class RaisesItself(OwnValueError):
+    @classmethod
+    def wrong_output(cls, raw: str, out: object, expected: str) -> BaseException:
+        raise ValueError(f"{cls.__name__}: raised, not returned")
+
+
+OWN = [(OwnError, ParseError, "OwnError.parse must return int, not str"),
+       (OwnValueError, ValueError, "OwnValueError.parse returned 'x'"),
+       (OwnTypeError, TypeError, "OwnTypeError.parse returned 'x'"),
+       (RaisesItself, ValueError, "RaisesItself: raised, not returned")]
+
+
+@pytest.mark.parametrize("own, kind, message", OWN, ids = [own.__name__ for own, _, _ in OWN])
+@pytest.mark.parametrize("place", range(20))
+def test_what_wrong_output_gives_is_raised_as_it_is_wherever_it_is_met(tier, place, own, kind, message):
+    label, call = _broken_everywhere(own)[place]
+    for _ in range(3):                                              # before and after the wrapper is compiled
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            error = _raised(call, BaseException)
+        assert type(error) is kind and str(error) == message, label
+        assert not isinstance(error, InvalidDataError), label
+
+
+@pytest.mark.parametrize("own, kind, message", OWN, ids = [own.__name__ for own, _, _ in OWN])
+def test_what_wrong_output_gives_is_raised_when_made_directly(own, kind, message):
+    error = _raised(lambda: own("x"), BaseException)
+    assert type(error) is kind and str(error) == message
+
+
+def test_wrong_output_is_told_the_class_what_was_given_what_came_back_and_what_was_expected():
+    OwnError.seen.clear()
+    error = _raised(lambda: OwnError("x"), ParseError)
+    assert OwnError.seen == [(OwnError, "x", "x", "int")] and (error.raw, error.out) == ("x", "x")
+
+    class Rows(Transform[str, list[float]]):
+        seen: list[Any] = []
+
+        @classmethod
+        def transform(cls, raw: str) -> list[float]:
+            return [1, "two"]                                       # type: ignore[list-item]
+
+        @classmethod
+        def wrong_output(cls, raw: str, out: object, expected: str) -> BaseException:
+            cls.seen.append((cls, raw, out, expected))
+            return ParseError(cls, raw, out, expected)
+
+    @validate(deep = True)
+    def load(rows: list[Rows]) -> Any:
+        return rows
+
+    _raised(lambda: load(["a"]), ParseError)
+    #* What the hook returned, as it returned it (the conversion that failed made nothing).
+    assert Rows.seen == [(Rows, "a", [1, "two"], "list[float]")]
+
+
+def test_wrong_output_is_not_called_for_a_right_output_nor_for_a_refused_value(tier):
+    OwnError.seen.clear()
+
+    @validate
+    def take(x: OwnError) -> int:
+        return x.value
+
+    assert take("7") == 7 and OwnError("8").value == 8
+    assert "invalid 'OwnError': not a number" in str(_raised(lambda: take("refuse"), InvalidDataError))
+    with pytest.raises(ValueError, match = "not a number"):
+        OwnError("refuse")
+    assert OwnError.seen == []
+
+
+def test_the_default_wrong_output_is_the_type_error_of_before():
+    error = Broken.wrong_output("x", "x", "int")
+    assert type(error).__name__ == "TypeError" and str(error) == "Broken.transform must return int, not str (Value: 'x')"
+    assert Transform.wrong_output.__func__ is Broken.wrong_output.__func__         # type: ignore[attr-defined]
+
+
+def test_wrong_output_through_validate_record_is_no_invalid_data_error():
+    error = _raised(lambda: validate_record({"object_name": "f", "record": {"b": OwnError}, "args": ("x",)}), BaseException)
+    assert type(error) is ParseError and error.__cause__ is None
 
 
 # ── every place ─────────────────────────────────────────────────────────────

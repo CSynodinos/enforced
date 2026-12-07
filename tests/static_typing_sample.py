@@ -193,6 +193,29 @@ load("abc")                                 # error
 BufferFile(5)                               # error
 
 
+class ParsedFile[T](Transform[str, T]):              # wrong_output overridden in a generic subclass (0.3.0): no error
+    @classmethod
+    def parse(cls, text: str) -> T:
+        raise NotImplementedError
+
+    @classmethod
+    def transform(cls, raw: str) -> T:
+        return cls.parse(raw)
+
+    @classmethod
+    def wrong_output(cls, raw: str, out: object, expected: str) -> BaseException:
+        return LookupError(f"{cls.__name__}.parse must return {expected}, not {type(out).__name__}")
+
+
+class Lines(ParsedFile[list[str]]):
+    @classmethod
+    def parse(cls, text: str) -> list[str]:
+        return text.splitlines()
+
+
+reveal_type(Lines("a").value)               # revealed: list[str]
+
+
 # ── checking without a decorator ─────────────────────────────────────────────
 
 from enforced import enforce_class, validate_function         # noqa: E402
@@ -401,3 +424,66 @@ Shapes().area(3, "wide")                    # error
 @enforce(False)                             # error
 class PositionalOption:
     pass
+
+
+# ── one set of options (with_options, 0.3.0) ─────────────────────────────────
+import enforced                                                    # noqa: E402
+from enforced import EnforcedOptions                               # noqa: E402
+
+encore: EnforcedOptions = enforced.with_options(coerce = True, error = InvalidDataError)
+
+
+@encore.validate
+def set_plain(x: int) -> str:
+    return str(x)
+
+
+@encore.validate(check_return = True)
+def set_with_options(x: int) -> str:
+    return str(x)
+
+
+@encore.enforce
+class SetEnforced:
+    def __init__(self, x: int) -> None:
+        self.x = x
+
+    @encore.enforce.exempt
+    def loose(self, sink: object) -> None:
+        pass
+
+
+@encore.enforce(check_return = True)
+class SetEnforcedWithOptions:
+    pass
+
+
+class SetModel(encore.Enforced, coerce = False):  # error: mypy takes no expression as a base class (pyright does)
+    def scaled(self, by: float) -> float:
+        return by
+
+
+@encore.dataclass
+class SetData:
+    port: int
+
+
+SetData(port = 1)                           # error: mypy reads dataclass_transform on a function it can name, not a method (pyright does)
+
+
+@encore.dispatch
+def set_dispatched(value: object) -> str:
+    return ""
+
+
+reveal_type(set_plain)                      # revealed: def (x: int) -> str
+reveal_type(set_with_options)               # revealed: def (x: int) -> str
+reveal_type(SetEnforced(1).x)               # revealed: int
+reveal_type(SetEnforcedWithOptions())       # revealed: SetEnforcedWithOptions
+reveal_type(SetModel().scaled(1.0))         # revealed: float
+reveal_type(set_dispatched(1))              # revealed: str
+reveal_type(encore.with_options(deep = True))   # revealed: enforced._options.EnforcedOptions
+reveal_type(encore.enforce_class(SetEnforcedWithOptions))   # revealed: def () -> static_typing_sample.SetEnforcedWithOptions
+set_plain("1")                              # error
+encore.validate(coerce = "yes")             # error
+enforced.with_options(coerse = True)        # error

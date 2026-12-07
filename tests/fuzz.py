@@ -71,6 +71,7 @@ import datetime
 import decimal
 import enum
 import filecmp
+import functools
 import importlib
 import inspect
 import importlib.util
@@ -1544,6 +1545,50 @@ LOOSER: list[tuple[str, Callable[[dict[str, Any]], bool], dict[str, Any]]] = [
     ]
 
 
+THROUGH_A_SET = "through a set (with_options): the same outcome as the plain API"
+
+#* What a set carries (0.3.0), and the APIs it has a method for.
+SET_OPTIONS = frozenset({"allow_subclass", "check_return", "convert", "coerce", "deep", "on_error", "error", "warning",
+                         "check_assignment", "check_methods"})
+SET_METHODS = frozenset({"validate", "enforce", "enforce_class", "dataclass", "make_dataclass", "validate_function",
+                         "validate_record", "dispatch", "dispatchmethod", "Enforced"})
+
+
+class ThroughSet:
+    """
+    ``package`` with each API reached through a set made of the options a use passes: the use itself
+    doesn't change, and every outcome must be the plain API's. ``Enforced`` is a set's base without
+    options (a use gives them as class keywords, which win over the set's).
+    """
+
+    def __init__(self, package: types.ModuleType) -> None:
+        self._package = package
+
+    def __getattr__(self, name: str) -> Any:
+        found = getattr(self._package, name)
+        if name not in SET_METHODS:
+            return found
+        if name == "Enforced":
+            return self._package.with_options().Enforced
+        return self._through(name, found)
+
+    def _through(self, name: str, plain: Any) -> Any:
+        with_options = self._package.with_options
+
+        @functools.wraps(plain)                             # inspect.signature still reads the plain API's
+        def call(*args: Any, **kwargs: Any) -> Any:
+            if name == "validate_record":                   # the options are keys of the record: moved into the set
+                spec = dict(args[0])
+                encore = with_options(**{key: spec.pop(key) for key in list(spec) if key in SET_OPTIONS})
+                return encore.validate_record(spec)
+            encore = with_options(**{key: value for key, value in kwargs.items() if key in SET_OPTIONS})
+            return getattr(encore, name)(*args, **{key: value for key, value in kwargs.items() if key not in SET_OPTIONS})
+
+        if name == "enforce":
+            call.exempt = plain.exempt                      # type: ignore[attr-defined]
+        return call
+
+
 def dump_outcomes(package: types.ModuleType, path: str, cases: int, seed: int) -> None:
     """Write one line per value: the case, the value and its outcome, to compare with another Python's (``--compare-dumps``)."""
     rng = random.Random(seed)
@@ -1624,6 +1669,7 @@ def run_properties(package: types.ModuleType, cases: int, seed: int) -> tuple[co
     kit = validated_types(package)
     counts: collections.Counter = collections.Counter()
     broken: dict[str, list[str]] = collections.defaultdict(list)
+    through = ThroughSet(package) if hasattr(package, "with_options") else None
 
     def outcome(use: str, annotation: Any, options: dict[str, Any], extra: dict[str, Any], value: Any) -> tuple[str, ...]:
         return attempt(lambda: USES[use](package, annotation, options, extra)(value), raw = True)
@@ -1660,6 +1706,11 @@ def run_properties(package: types.ModuleType, cases: int, seed: int) -> tuple[co
                 if wrong:
                     broken[WARNS].append(f"{case}\n         raise: {brief(result)}\n         warn:  {brief(warned)}"
                                          f"\n         warnings: {[text.replace(chr(10), ' / ')[:200] for text in said[:2]]}")
+            if through is not None:
+                counts[THROUGH_A_SET] += 1
+                again = attempt(lambda: USES[use](through, annotation, options, extra)(value), raw = True)
+                if again != result:
+                    broken[THROUGH_A_SET].append(f"{case}\n         plain: {brief(result)}\n         set:   {brief(again)}")
             if use == "binding" or result[0] != "ok":       # binding: each call has another shape
                 continue
             for name, applies, looser in LOOSER:

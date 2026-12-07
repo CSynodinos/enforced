@@ -136,6 +136,62 @@ def _calls(warning: Any) -> "dict[str, Any]":
 NAMES = list(_calls(InvalidDataWarning))
 
 
+def _set_calls(warning: Any) -> "dict[str, Any]":
+    """One wrong use per method of a set made with ``on_error = "warn"`` and ``warning`` (0.3.0)."""
+    from enforced import with_options
+
+    encore = with_options(on_error = "warn", warning = warning)
+
+    @encore.validate
+    def function(n: int) -> None: ...
+
+    @encore.enforce
+    class Under:
+        attribute: int = 0
+
+        def method(self, n: int) -> None: ...
+
+    class Plain:
+        def method(self, n: int) -> None: ...
+
+    encore.enforce_class(Plain)
+
+    class Base(encore.Enforced):
+        def method(self, n: int) -> None: ...
+
+    @encore.dataclass
+    class Data:
+        n: int = 0
+
+    Made = encore.make_dataclass("Made", [("n", int)])
+
+    @encore.dispatch
+    def chosen(anchor: object, n: int) -> None: ...
+
+    class Host:
+        @encore.dispatchmethod
+        def chosen(self, anchor: object, n: int) -> None: ...
+
+    def target(n: int) -> None: ...
+
+    return {
+        "validate": lambda: function("a"), "enforce": lambda: Under().method("a"),
+        "enforce, attribute": lambda: setattr(Under(), "attribute", "a"), "enforce_class": lambda: Plain().method("a"),
+        "Enforced": lambda: Base().method("a"), "dataclass": lambda: Data("a"), "make_dataclass": lambda: Made("a"),
+        "dispatch": lambda: chosen(1, "a"), "dispatchmethod": lambda: Host().chosen(1, "a"),
+        "validate_function": lambda: encore.validate_function(target, ("a",)),
+        "validate_record": lambda: encore.validate_record({"object_name": "f", "record": {"n": "int"}, "args": ("a",)}),
+        }
+
+
+@pytest.mark.parametrize("name", list(_set_calls(InvalidDataWarning)))
+def test_every_method_of_a_set_issues_the_sets_class(name, tier):
+    call = _set_calls(ShopWarning)[name]
+    for _ in range(2):
+        seen = _issued(call)
+        assert seen and {w.category for w in seen} == {ShopWarning}, name
+
+
 @pytest.mark.parametrize("name", NAMES)
 def test_every_api_issues_the_class_given(name, tier):
     call = _calls(ShopWarning)[name]

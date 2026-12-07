@@ -188,6 +188,66 @@ def test_without_the_option_nothing_changes(name, tier):
         assert same(plain) == same(custom)
 
 
+def _set_calls() -> "dict[str, Any]":
+    """name -> a call that fails, through each method of a set made with error = ShopError (0.3.0)."""
+    from enforced import with_options
+
+    encore = with_options(error = ShopError, check_return = True)
+
+    @encore.validate
+    def f(a: int, b: Port = Port(80)) -> int:
+        return "x" if a == 9 else a                                 # type: ignore[return-value]
+
+    @encore.enforce
+    class Shelf:
+        size: int = 0
+
+        def put(self, x: int) -> None: ...
+
+    class Plain:
+        def go(self, x: int) -> None: ...
+
+    encore.enforce_class(Plain)
+
+    class Model(encore.Enforced):
+        def put(self, x: int) -> None: ...
+
+    @encore.dataclass
+    class Order:
+        qty: int
+
+    Made = encore.make_dataclass("Made", [("qty", int)])
+
+    @encore.dispatch
+    def chosen(anchor: object, n: int) -> None: ...
+
+    class Host:
+        @encore.dispatchmethod
+        def chosen(self, anchor: object, n: int) -> None: ...
+
+    def loose(x: int) -> int:
+        return x
+
+    return {
+        "validate": lambda: f("a"), "validate, return": lambda: f(9), "validate, model": lambda: f(1, 0),
+        "validate, binding": lambda: f(1, 2, 3), "enforce": lambda: Shelf().put("a"),
+        "enforce, attribute": lambda: setattr(Shelf(), "size", "a"), "enforce_class": lambda: Plain().go("a"),
+        "Enforced": lambda: Model().put("a"), "dataclass": lambda: Order("a"),
+        "dataclass, assignment": lambda: setattr(Order(1), "qty", "a"), "make_dataclass": lambda: Made("a"),
+        "dispatch": lambda: chosen(1, "a"), "dispatch, no version": lambda: chosen(),
+        "dispatchmethod": lambda: Host().chosen(1, "a"), "validate_function": lambda: encore.validate_function(loose, ("a",)),
+        "validate_record": lambda: encore.validate_record({"object_name": "g", "record": {"x": int}, "args": ("a",)}),
+        }
+
+
+@pytest.mark.parametrize("name", list(_set_calls()))
+def test_every_method_of_a_set_raises_the_sets_class(name, tier):
+    call = _set_calls()[name]
+    for error in (_raised(call), _raised(call)):
+        assert type(error) is ShopError, f"{name}: {type(error).__name__}"
+        assert error.shop_code().startswith("shop:")
+
+
 def _plain_calls() -> "dict[str, Any]":
     @validate(check_return = True)
     def f(a: int, b: Port = Port(80), *, c: Annotated[int, lambda v: v > 0] = 1) -> int:
