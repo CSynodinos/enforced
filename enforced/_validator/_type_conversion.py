@@ -397,13 +397,32 @@ def is_value_model(target: Any) -> bool:
 class BrokenHook(TypeError):
     """
     A `Transform` whose `transform` returned something that isn't its `Out`: a bug in the hook,
-    not a wrong value. No converter takes it for a refusal: each one that catches `TypeError`
-    lets this one through first.
+    not a wrong value. What `Transform.wrong_output` returns by default. No converter takes it for a
+    refusal: it is marked (`HOOK_BUG`), as whatever a subclass's `wrong_output` gives is.
     """
 
 
 #* A traceback reads `TypeError: BufferFile.transform must return ...`: the class is nobody's to catch by name.
 BrokenHook.__module__, BrokenHook.__qualname__, BrokenHook.__name__ = "builtins", "TypeError", "TypeError"
+
+#* What `Transform.wrong_output` gave (a `BrokenHook` by default, or a subclass's own error of any class) carries
+#* this mark, so that no converter takes it for a refusal of the value: each handler around a conversion asks
+#* `hook_bug` before it treats what it caught as a refusal. A mark, not a class: the error is raised as it is.
+HOOK_BUG = "__enforced_hook_bug__"
+
+
+def mark_hook_bug(error: BaseException) -> BaseException:
+    """`error`, marked as the bug of a `Transform` subclass (see `HOOK_BUG`)."""
+    try:
+        setattr(error, HOOK_BUG, True)
+    except Exception:                                   # an exception class that refuses attributes: unmarked
+        pass
+    return error
+
+
+def hook_bug(error: BaseException) -> bool:
+    """Whether `error` is a `Transform` subclass's bug, raised as it is wherever it is met."""
+    return getattr(error, HOOK_BUG, False) is True
 
 
 #* What a `Transform`'s hook refuses a value with. `ValueError(reason)` is the way; the other two are
@@ -501,9 +520,9 @@ def _transform_step(target: Any, coerce: bool) -> Converter:
                 return FAILED
         try:
             return build(raw)
-        except BrokenHook:
-            raise
         except HOOK_REFUSALS as e:
+            if hook_bug(e):
+                raise
             rejected[0], rejected[1], rejected[2] = value, target, refusal_text(e)
             return FAILED
     return step
@@ -595,9 +614,9 @@ def build_converter(
         def single(value: Any) -> Any:
             try:
                 result = step(value)
-            except BrokenHook:
-                raise
-            except (TypeError, ValueError, ArithmeticError):
+            except (TypeError, ValueError, ArithmeticError) as e:
+                if hook_bug(e):
+                    raise
                 return FAILED
             return result if result is not FAILED and accept(result) else FAILED
         return single
@@ -606,9 +625,9 @@ def build_converter(
         for step in ordered:
             try:
                 result = step(value)
-            except BrokenHook:
-                raise
-            except (TypeError, ValueError, ArithmeticError):   # unparsable, overflow, bad enum value...
+            except (TypeError, ValueError, ArithmeticError) as e:   # unparsable, overflow, bad enum value...
+                if hook_bug(e):
+                    raise
                 continue
             if result is not FAILED and accept(result):
                 return result

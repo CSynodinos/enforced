@@ -7,7 +7,7 @@ from ._container import (
 from ._errors import InvalidDataError
 from ._file_types import FileType
 from ._lifetime import CACHE_LOCK, can_go, held, holds, make_room, names_a_class, not_cached
-from ._type_conversion import build_converter, FAILED, is_model_class
+from ._type_conversion import build_converter, FAILED, hook_bug, is_model_class
 from typing import Any, Callable, get_args, get_origin, Unpack
 from types import GenericAlias
 
@@ -377,14 +377,18 @@ def deep_converter(node: "_deep.Node") -> Callable[[Any], Any] | None:
         def sound_converter(value: Any) -> Any:
             try:
                 return convert(value)
-            except Exception:
+            except Exception as e:
+                if hook_bug(e):                         # a Transform subclass's bug: raised once, here
+                    raise
                 return FAILED
         return sound_converter
 
     def converter(value: Any) -> Any:
         try:
             out = convert(value)
-        except Exception:                               # a custom container that can't be rebuilt, ...
+        except Exception as e:                          # a custom container that can't be rebuilt, ...
+            if hook_bug(e):
+                raise
             return FAILED
         return out if out is not FAILED and check(out) else FAILED
 
