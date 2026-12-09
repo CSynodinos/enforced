@@ -4,6 +4,24 @@ All notable changes to enforced. The format follows [Keep a Changelog](https://k
 the project uses [semantic versioning](https://semver.org/) (before 1.0, a minor or patch release may still change
 the API; such changes are listed under **Changed** and marked **breaking**).
 
+## [0.3.1] - 2026-12-09
+
+0.3.0 was tagged but never published to PyPI, so its changes (below) ship in this release.
+
+### Added
+
+- **Python 3.12 is supported** (`requires-python = ">=3.12"`). The package imported `ReadOnly`, `TypeIs` and
+  `is_protocol` from `typing` (3.13's), and copied functions with a sixth argument that 3.12 doesn't take. The 3.13
+  names are stand-ins on 3.12 (`enforced/_compat.py`), and the two behaviours 3.12 does differently are handled: its
+  `Annotated[...]` cache keeps the classes `Self` routes made at run time (now built without the cache), and
+  `dataclass(slots = True)` leaves the methods' `super()` cells on the old class. The whole suite passes on 3.12,
+  3.13 and 3.14.
+- **The colour extra needs clitint 0.2.0**, which installs on Python 3.12 (0.1.x declared 3.13 only): `colour`
+  and `dev` pin `clitint>=0.2.0`.
+- **Windows in CI.** The suite runs on `windows-latest` with 3.13 and 3.14, next to Linux.
+- **Coverage on Codecov**: the test workflow sends the coverage of the suite (Linux, 3.14) to Codecov, and the
+  README has its badge. `pytest-cov` is in the dev extra.
+
 ## [0.3.0] - 08/12/2026
 
 ### Added
@@ -214,6 +232,7 @@ No change to what a call does or returns.
 The releases up to 0.1.3 have no changelog entries: see the
 [tags](https://github.com/CSynodinos/enforced/tags) for their code.
 
+[0.3.1]: https://github.com/CSynodinos/enforced/compare/v0.2.3...v0.3.1
 [0.3.0]: https://github.com/CSynodinos/enforced/compare/v0.2.3...v0.3.0
 [0.2.3]: https://github.com/CSynodinos/enforced/compare/v0.2.2...v0.2.3
 [0.2.2]: https://github.com/CSynodinos/enforced/compare/v0.2.1...v0.2.2

@@ -218,7 +218,7 @@ def _outcome(call: Any) -> tuple[Any, ...]:
 
 
 def _plain_text(text: str) -> str:
-    return re.sub(r"0x[0-9a-f]+", "0x", text)
+    return re.sub(r"0x[0-9a-fA-F]+", "0x", text)
 
 
 @pytest.mark.parametrize("given", SETS, ids = [repr(given) for given in SETS])

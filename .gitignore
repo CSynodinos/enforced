@@ -15,6 +15,7 @@ publish.sh
 CLAUDE.md
 CODE_REVIEW.md
 run_tests.sh
+.coverage
 
 # what the benchmark's --report and the fuzz's --dump are pointed at
 out/

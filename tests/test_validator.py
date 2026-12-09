@@ -2531,7 +2531,13 @@ import pathlib                                                  # noqa: E402
 import threading                                                # noqa: E402
 from collections import OrderedDict                             # noqa: E402
 from collections.abc import ItemsView, KeysView, MappingView, ValuesView      # noqa: E402
-from typing import LiteralString, ReadOnly, Required, TypeGuard, TypeIs, Unpack   # noqa: E402
+from typing import LiteralString, Required, TypeGuard, Unpack   # noqa: E402
+import sys                                                      # noqa: E402
+if sys.version_info >= (3, 13):                                  # ReadOnly and TypeIs are 3.13's
+    from typing import ReadOnly, TypeIs                         # noqa: E402
+    TAGS = ReadOnly[list[str]]
+else:
+    TAGS = list[str]
 import enforced._validator._container as _container
 import enforced._validator._lifetime as _lifetime
 import enforced._validator._text as _text
@@ -2545,7 +2551,7 @@ class MovieKeys(TypedDict):
 class Options(TypedDict, total = False):
     name: Required[str]
     size: int
-    tags: ReadOnly[list[str]]
+    tags: TAGS
 
 
 def test_unpacked_typeddict_kwargs_are_checked_key_by_key():
@@ -2675,6 +2681,7 @@ def test_literal_string_is_a_str():
         run(5)
 
 
+@pytest.mark.skipif(sys.version_info < (3, 13), reason = 'TypeIs is Python 3.13')
 def test_type_guard_and_type_is_return_a_bool():
     @validate(check_return = True)
     def is_int(value: object) -> TypeGuard[int]:

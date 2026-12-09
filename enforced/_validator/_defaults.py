@@ -113,7 +113,8 @@ def copy_with_defaults(fn: Any, converted: dict[str, tuple[inspect.Parameter, An
     call, and the function that was handed to ``validate`` keeps the defaults it was written with:
     whoever still holds it sees no change, and a second wrapper of it starts from the same defaults.
     """
-    copy = FunctionType(fn.__code__, fn.__globals__, fn.__name__, fn.__defaults__, fn.__closure__, fn.__kwdefaults__)
+    copy = FunctionType(fn.__code__, fn.__globals__, fn.__name__, fn.__defaults__, fn.__closure__)
+    copy.__kwdefaults__ = fn.__kwdefaults__                             # 3.13 takes it as a sixth argument; 3.12 doesn't
     copy.__dict__.update(fn.__dict__)
     copy.__qualname__, copy.__module__, copy.__doc__ = fn.__qualname__, fn.__module__, fn.__doc__
     copy.__type_params__ = fn.__type_params__

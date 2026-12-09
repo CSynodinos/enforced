@@ -11,7 +11,7 @@ from ._options import EnforcedOptions, with_options
 from dataclasses import field, asdict
 
 
-__version__ = "0.3.0"
+__version__ = "0.3.1"
 
 
 #* What the package offers. Type checkers read this list too: in a package that ships ``py.typed``,

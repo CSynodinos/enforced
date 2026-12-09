@@ -2,9 +2,10 @@
 from ._errors import InvalidDataError
 from ._text import break_trace_colouring, describe_origin
 from typing import (
-    Any, Callable, get_args, get_origin, get_type_hints, is_typeddict, NotRequired, ReadOnly, Required,
+    Any, Callable, get_args, get_origin, get_type_hints, is_typeddict, NotRequired, Required,
     Unpack,
     )
+from .._compat import ReadOnly
 from types import FunctionType
 import inspect
 import weakref

@@ -524,7 +524,7 @@ def value_for(rng: random.Random, annotation: Any, depth: int = 3) -> Any:
 #  OUTCOMES
 # ═════════════════════════════════════════════════════════════════════════════
 
-ADDRESS = re.compile(r" at 0x[0-9a-f]+")
+ADDRESS = re.compile(r" at 0x[0-9a-fA-F]+")
 SHOWN_VALUE = re.compile(r"\(Value: .*?\)(?=\n|$)", re.S)
 
 
@@ -1609,7 +1609,7 @@ def dump_outcomes(package: types.ModuleType, path: str, cases: int, seed: int) -
                 out.write(json.dumps([*case, shown, list(check(value))], default = str) + "\n")
 
 
-ANY_ADDRESS = re.compile(r"0x[0-9a-f]+")
+ANY_ADDRESS = re.compile(r"0x[0-9a-fA-F]+")
 HOLDS_A_SET = re.compile(r"set\{|dict_keys|Set\[")
 ITEM = re.compile(r"[,\[\]{}()\s]+")
 INDEX = re.compile(r"\[\d+\]")
