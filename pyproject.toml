@@ -7,7 +7,7 @@ name = "enforced"
 dynamic = ["version"]
 description = "Runtime type checking for Python, driven by the annotations you already write."
 readme = "README.md"
-requires-python = ">=3.13"
+requires-python = ">=3.12"
 license = "MIT"
 license-files = ["LICENSE"]
 dependencies = []
@@ -26,6 +26,7 @@ classifiers = [
     "Operating System :: OS Independent",
     "Programming Language :: Python :: 3",
     "Programming Language :: Python :: 3 :: Only",
+    "Programming Language :: Python :: 3.12",
     "Programming Language :: Python :: 3.13",
     "Programming Language :: Python :: 3.14",
     "Topic :: Software Development :: Libraries :: Python Modules",
@@ -42,10 +43,10 @@ Changelog = "https://github.com/CSynodinos/enforced/blob/main/CHANGELOG.md"
 
 [project.optional-dependencies]
 # pip install "enforced[colour]": coloured messages. Without it every message is plain text.
-colour = ["clitint>=0.1.6"]
-# pip install -e ".[dev]": what the tests need (clitint too, so the colours are tested). mypy is only used by
-# tests/test_static_typing.py.
-dev = ["pytest", "mypy", "build", "twine", "clitint>=0.1.6"]
+colour = ["clitint>=0.2.0"]
+# pip install -e ".[dev]": what the tests need (clitint too, so the colours are tested), the coverage the CI reports, pyright
+# (the CI runs pyright enforced) and mypy (tests/test_static_typing.py).
+dev = ["pytest", "pytest-cov", "mypy", "pyright", "build", "twine", "clitint>=0.2.0"]
 # The site (mkdocs.yml): pip install -e ".[docs]", then mkdocs serve.
 docs = ["mkdocs-material>=9.5,<10"]
 # The libraries tests/benchmark.py compares against (each one is skipped when it is missing).
@@ -60,6 +61,20 @@ include = ["enforced*"]
 [tool.setuptools.package-data]
 # The marker that tells type checkers the package ships its own annotations (PEP 561).
 enforced = ["py.typed"]
+
+[tool.coverage.run]
+# python -m pytest --cov: what the suite runs of enforced, its branches too (the CI sends it to Codecov).
+source = ["enforced"]
+branch = true
+
+[tool.coverage.report]
+show_missing = true
+skip_covered = false
+exclude_also = [
+    "if TYPE_CHECKING:",
+    "raise NotImplementedError",
+    "^\\s*\\.\\.\\.$",
+    ]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

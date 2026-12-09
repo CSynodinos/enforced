@@ -5,7 +5,8 @@
 **Runtime validation for Python, from the annotations you already write.**
 
 [![PyPI](https://img.shields.io/pypi/v/enforced)](https://pypi.org/project/enforced/)
-![Python 3.13+](https://img.shields.io/badge/python-3.13%2B-3776ab)
+[![codecov](https://codecov.io/gh/CSynodinos/enforced/graph/badge.svg)](https://codecov.io/gh/CSynodinos/enforced)
+![Python 3.12+](https://img.shields.io/badge/python-3.12%2B-3776ab)
 ![No dependencies](https://img.shields.io/badge/dependencies-none-2ea44f)
 ![Typed](https://img.shields.io/badge/typed-mypy%20%7C%20pyright-blue)
 ![License: MIT](https://img.shields.io/badge/license-MIT-lightgrey)
@@ -42,7 +43,7 @@ Decorate a function, a class or a dataclass, and its type hints are checked on e
 
 ## Install
 
-enforced needs Python 3.13 or later, and nothing else.
+enforced needs Python 3.12 or later, and nothing else.
 
 From PyPI:
 
