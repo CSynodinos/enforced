@@ -14,6 +14,7 @@ from typing import Any, Generic, Literal, Self, TypeVar
 import asyncio
 import dataclasses
 import gc
+import sys
 import re
 import weakref
 import pytest
@@ -332,7 +333,10 @@ def test_only_the_names_the_annotations_use_are_kept():
     assert set(f.__wrapped__.__enforced_scope__) == {"Inner"}
     del big
     gc.collect()
-    assert gone() is None                                   # the function holds on to Inner, not to its surroundings
+    #* On 3.12 reading ``frame.f_locals`` (as the scope lookup does) leaves a snapshot on this frame, which keeps
+    #* ``big`` until the frame ends. enforced holds nothing itself: the test's own frame does. 3.13 has none.
+    if sys.version_info >= (3, 13):
+        assert gone() is None                               # the function holds on to Inner, not to its surroundings
 
     @validate
     def g(n: int, text: str = "") -> int:                   # only names of the module and built-ins: nothing to keep
