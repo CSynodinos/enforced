@@ -7,13 +7,13 @@ from ._lifetime import cacheable, held, holds, make_room, not_cached
 from ._record_strings import read_annotation
 from ._text import break_trace_colouring, describe_origin, short_repr
 from typing import (
-    Annotated, Any, BinaryIO, Callable, ClassVar, Final, ForwardRef, get_args, get_origin, IO, is_protocol,
-    is_typeddict, Literal, LiteralString, Never, NoReturn, NotRequired, ReadOnly, Required, TextIO, TypeGuard,
-    TypeIs, TypeVar,
+    Annotated, Any, BinaryIO, Callable, ClassVar, Final, ForwardRef, get_args, get_origin, IO,
+    is_typeddict, Literal, LiteralString, Never, NoReturn, NotRequired, Required, TextIO, TypeGuard,
+    TypeVar,
     )
 from abc import ABCMeta
 from enum import EnumType
-from .._compat import PUBLIC_MODULES, UNION_TYPES
+from .._compat import is_protocol, PUBLIC_MODULES, ReadOnly, TypeIs, UNION_TYPES
 import dataclasses
 import sys
 import threading

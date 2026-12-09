@@ -30,7 +30,8 @@ from .._validator._checks import CHECK_ERRORS, metadata_checks
 from .._validator._container import TypeContainer, datetime_class, excludes_bool, excludes_datetime, is_abstract
 from .._validator._type_conversion import FAILED, is_value_model as is_model   # a Transform anchor takes instances only
 from ._match import Anchor, members, type_only
-from typing import Any, Literal, get_args, get_origin, is_protocol
+from typing import Any, Literal, get_args, get_origin
+from .._compat import is_protocol
 import enum
 
 

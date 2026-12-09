@@ -40,10 +40,10 @@ from ._record_strings import read_annotation
 from ._container import datetime_class, typevar_types
 from ._errors import step
 from typing import (
-    Annotated, Any, Callable, ClassVar, Final, ForwardRef, NotRequired, ReadOnly, Required, TypeAliasType, TypeVar,
+    Annotated, Any, Callable, ClassVar, Final, ForwardRef, NotRequired, Required, TypeAliasType, TypeVar,
     Unpack, get_args, get_origin, get_type_hints, is_typeddict,
     )
-from .._compat import UNION_TYPES, union_of
+from .._compat import ReadOnly, UNION_TYPES, union_of
 from itertools import chain, compress, repeat
 from operator import eq, is_
 import collections

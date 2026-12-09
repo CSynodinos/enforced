@@ -145,11 +145,14 @@ def dataclass(
         if init:
             bind_factories, restore_factories = check_factories(cls, hooked, allow_subclass, convert, coerce, deep, warn, error)
         #* Build the real dataclass first; with slots=True this returns a *new* class.
+        original = cls
         try:
             cls = standard(cls)
         finally:
             if restore_factories is not None:
                 restore_factories()
+        if original is not cls:
+            _point_class_cells(original, cls)
         if local:
             remember_scope(cls, frame)                     # on the finished class: slots=True made a new one
         unchecked = _descriptor_fields(cls)
@@ -277,6 +280,23 @@ def make_dataclass(
         weakref_slot = weakref_slot,
         decorator = enforced_dataclass,
         )
+
+
+def _point_class_cells(old: type, new: type) -> None:
+    """
+    A method that uses ``super()`` or ``__class__`` holds a cell with the class it was written in. With
+    ``slots = True`` ``dataclasses`` makes a new class; Python 3.13 moves those cells to it, 3.12 doesn't, and
+    ``super()`` then fails with "obj must be an instance or subtype of type". Each cell that still holds the
+    old class is pointed at the new one. On 3.13 there is none left to move, so this changes nothing.
+    """
+    for member in vars(new).values():
+        for function in (getattr(member, "__func__", member), getattr(member, "fget", None), getattr(member, "fset", None)):
+            for cell in getattr(function, "__closure__", None) or ():
+                try:
+                    if cell.cell_contents is old:
+                        cell.cell_contents = new
+                except ValueError:                  # an empty cell
+                    pass
 
 
 def _descriptor_fields(cls: type) -> frozenset[str]:
