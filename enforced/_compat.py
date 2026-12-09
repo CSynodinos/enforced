@@ -7,15 +7,43 @@ Imports nothing from the package: any module may use it.
 """
 from types import UnionType
 from typing import Annotated, Any, Callable, Optional, Union
+import typing
 import dataclasses
 import sys
 
 __all__ = [
-    "Format", "PUBLIC_MODULES", "UNION_TYPES",
+    "Format", "PUBLIC_MODULES", "ReadOnly", "TypeIs", "UNION_TYPES", "is_protocol",
     "annotated_of", "annotation_text",
     "class_repr", "get_annotations",
     "standard_make_dataclass", "union_of"
     ]
+
+class _Absent:
+    """A name Python 3.12 doesn't have: nothing a user can write matches it (``x == _Absent()`` is never true)."""
+    __slots__ = ("name",)
+
+    def __init__(self, name: str) -> None:
+        self.name = name
+
+    def __repr__(self) -> str:
+        return f"<{self.name}: Python 3.13 and later>"
+
+
+#* Names the package reads from ``typing``, which 3.12 lacks. On 3.12 a user can't write ``ReadOnly[...]`` or
+#* ``TypeIs[...]`` (they need ``typing_extensions``), so the branches that test for them are never taken there.
+if sys.version_info >= (3, 13):
+    from typing import is_protocol, ReadOnly, TypeIs
+else:
+    from typing import Protocol
+
+    ReadOnly = _Absent("ReadOnly")
+    TypeIs = _Absent("TypeIs")
+
+    def is_protocol(cls: Any) -> bool:
+        """``typing.is_protocol`` (3.13): a class that is a Protocol, the bases Protocol and Generic aside."""
+        from typing import Generic
+        return isinstance(cls, type) and getattr(cls, "_is_protocol", False) is True and cls not in (Protocol, Generic)
+
 
 #* ``isinstance(x, UNION_TYPES)``: a union, however it was written. ``Union[int, str]`` is one object with
 #* ``int | str`` from 3.14; on 3.13 another class, equal to it all the same.
@@ -140,6 +168,9 @@ else:
 #* with ``getattr``: where they are gone the annotation comes from the cache, and is just as good.
 _UNION_UNCACHED: Any = getattr(Union, "_getitem", None) if sys.version_info < (3, 14) else None
 _ANNOTATED_UNCACHED: Any = getattr(getattr(Annotated, "_getitem", None), "__wrapped__", None)
+#* 3.12 has no ``Annotated._getitem``, and its ``Annotated[...]`` is cached all the same. What ``Annotated[...]`` builds
+#* is ``typing._AnnotatedAlias(origin, metadata)``, and that class is not cached: it is the one to make it with there.
+_ANNOTATED_ALIAS: Any = getattr(typing, "_AnnotatedAlias", None) if _ANNOTATED_UNCACHED is None else None
 
 
 def union_of(members: tuple[Any, ...]) -> Any:
@@ -149,4 +180,8 @@ def union_of(members: tuple[Any, ...]) -> Any:
 
 def annotated_of(parts: tuple[Any, ...]) -> Any:
     """``Annotated[parts]``, with nothing kept by ``typing``."""
-    return Annotated[parts] if _ANNOTATED_UNCACHED is None else _ANNOTATED_UNCACHED(Annotated, *parts)
+    if _ANNOTATED_UNCACHED is not None:
+        return _ANNOTATED_UNCACHED(Annotated, *parts)
+    if _ANNOTATED_ALIAS is not None:                 # 3.12: the same object, made without the cache
+        return _ANNOTATED_ALIAS(parts[0], tuple(parts[1:]))
+    return Annotated[parts]
