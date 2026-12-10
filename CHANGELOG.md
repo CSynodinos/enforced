@@ -9,8 +9,8 @@ the API; such changes are listed under **Changed** and marked **breaking**).
 ### Added
 
 - **Free-threaded Python is supported** (3.14t, with the GIL off; the classifier
-  `Programming Language :: Python :: Free Threading :: 3 - Stable`). A CI job runs the suite (on both tiers), the
-  simulation and the stress scripts there, and fails if the GIL is on. `tests/stress/threads.py` puts many threads on
+  `Programming Language :: Python :: Free Threading :: 3 - Stable`). CI runs it on Linux and Windows: the suite there,
+  and on Linux also the general path, the simulation and the stress scripts. A step fails if the GIL is on. `tests/stress/threads.py` puts many threads on
   every piece of shared state: the first call, the compile, a dataclass's `__setattr__`, `Self` routing, the caches and
   `dispatch`.
 

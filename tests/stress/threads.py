@@ -553,6 +553,7 @@ def b6_new_shapes_past_the_limit(report: Report, s: Settings) -> None:
                 rng = random.Random(index)
                 while not finished.is_set():
                     if not made:
+                        time.sleep(0)                           # yield the GIL: a spin here starves the creators (Windows)
                         continue
                     number, f, good = made[rng.randrange(len(made))]
                     right, refused = check(f, good)

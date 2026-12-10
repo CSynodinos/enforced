@@ -9,9 +9,9 @@
 #   - on Linux only, the rest of enforced's checks: the simulation, the suite on the general path (ENFORCED_COMPILE_AFTER=64),
 #     the stress scripts at fewer rounds than their defaults, and the fuzz's corpus through both tiers.
 # Windows blocks a merge like Linux does.
-# free-threaded: 3.14t with the GIL off (0.3.2, PLAN_0.3.2.md), on Linux: the suite, the simulation, the stress scripts and
-# threads.py (Part B) at more threads. A step fails the job when the GIL is on: it would then test nothing new.
-# Left out for now: free-threaded on Windows; the benchmark; the soak test and a thread sanitizer (PLAN_0.4.0.md).
+# free-threaded: 3.14t with the GIL off (0.3.2, PLAN_0.3.2.md), on Linux and Windows: the suite, and on Linux the simulation,
+# the stress scripts and threads.py (Part B) at more threads. A step fails the job when the GIL is on: it would then test nothing new.
+# Left out for now: the benchmark; the soak test and a thread sanitizer (PLAN_0.4.0.md).
 name: tests
 
 on:
@@ -96,8 +96,12 @@ jobs:
           python tests/fuzz.py --compare-dumps out/compiled.jsonl out/general.jsonl
 
   free-threaded:
-    runs-on: ubuntu-latest
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
     env:
       PYTHON_GIL: "0"
     steps:
@@ -115,14 +119,17 @@ jobs:
         run: python -m pytest -q tests
 
       - name: Suite on the general path
+        if: matrix.os == 'ubuntu-latest'
         run: python -m pytest -q tests
         env:
           ENFORCED_COMPILE_AFTER: "64"
 
       - name: Simulation
+        if: matrix.os == 'ubuntu-latest'
         run: python tests/simulation.py -q
 
       - name: Stress scripts
+        if: matrix.os == 'ubuntu-latest'
         run: |
           python tests/stress/tiers.py --rounds 5
           python tests/stress/self_churn.py --rounds 1
