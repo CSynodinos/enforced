@@ -10,6 +10,7 @@ import code_cache
 import mutation
 import odd_callables
 import self_churn
+import threads
 import tiers
 
 from enforced._validator import _codegen
@@ -43,3 +44,8 @@ def test_a5_the_code_cache_past_its_limit(monkeypatch):
 
 def test_a6_odd_callables_and_decorating_twice():
     _passes(odd_callables.main(rounds = 1))
+
+
+def test_b_threads_on_what_is_shared():
+    #* Fewer threads than the script's 16, and no GIL check: the suite may run on a build with the GIL.
+    _passes(threads.main(rounds = 1, threads = 8, timeout = 60, check_gil = False))
