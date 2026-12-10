@@ -43,7 +43,7 @@ Decorate a function, a class or a dataclass, and its type hints are checked on e
 
 ## Install
 
-enforced needs Python 3.12 or later, and nothing else.
+enforced needs Python 3.12 or later, and nothing else. It supports free-threaded Python (3.14t, with the GIL off): the suite and a thread stress test run on it in CI.
 
 From PyPI:
 
@@ -985,6 +985,7 @@ A function called 64 times gets a wrapper generated for its exact signature: one
 - pydantic ignores enforced's `Annotated` checks, and refuses its `TypeModel`s in a model.
 - mypy (2.4) reads `dataclass_transform` only on a function it can name, and takes no expression as a base class: `@encore.dataclass` builds no `__init__` for it, and `class Model(encore.Enforced)` is an error. pyright reads both. For mypy, a library can write `dataclass` as a function of its own (`@dataclass_transform()` over a function that returns `encore.dataclass(cls, **options)`), and `class Base(Enforced, coerce=True, ...)` for the base.
 - A function's first 63 calls are 0.2 to 0.5 µs slower, before its wrapper is compiled.
+- When several threads make the first call of a function at the same time, each of them checks its defaults, so a `TypeModel`'s `clean` or a default's conversion can run more than once. The outcome is the same; only a check with side effects would show it. One thread waiting for another could hang, so none does.
 
 ## Development
 
