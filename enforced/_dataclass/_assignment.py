@@ -269,20 +269,19 @@ def wrap_setattr(
     def ready() -> bool:
         """Generate and install the specialised __setattr__ (False while an annotation can't be resolved)."""
         nonlocal setattr_impl
-        if setattr_impl is None:
-            #* One thread builds it, the others never wait: they test field by field meanwhile (see `wrap_callable`).
-            if not building.acquire(False):
-                return False
-            try:
-                if setattr_impl is None:
-                    made = build()
-                    if made is None:
-                        return False
-                    setattr_impl = made
-                    if cls.__dict__.get("__setattr__") is __setattr__:
-                        type.__setattr__(cls, "__setattr__", setattr_impl)   # later lookups skip this bootstrap
-            finally:
-                building.release()
+        #* One thread builds it, the others never wait: they test field by field meanwhile (see `wrap_callable`).
+        if not building.acquire(False):
+            return setattr_impl is not None
+        try:
+            if setattr_impl is None:
+                made = build()
+                if made is None:
+                    return False
+                setattr_impl = made
+                if cls.__dict__.get("__setattr__") is __setattr__:
+                    type.__setattr__(cls, "__setattr__", setattr_impl)   # later lookups skip this bootstrap
+        finally:
+            building.release()
         return True
 
     def step_aside() -> None:

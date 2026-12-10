@@ -122,7 +122,8 @@ def wrap_callable(
 
     def install_compiled_wrapper() -> None:
         """Swap the stub's code for the generated wrapper, once the checker is ready (and only once)."""
-        if checker.ready and stub.__code__ is boot and compiling.acquire(False):
+        #* Asked under the lock: a call that was already in the general path when another compiled it finds it done.
+        if checker.ready and compiling.acquire(False):
             try:
                 if stub.__code__ is boot:
                     code, source = generate_wrapper(checker, check_return, is_async, ns, fallback, mark, kind)
