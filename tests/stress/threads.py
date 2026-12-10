@@ -31,6 +31,7 @@ import sys
 import sysconfig
 import threading
 import time
+import traceback
 import weakref
 
 from _common import NEVER, Report, compile_after, is_compiled
@@ -91,8 +92,25 @@ def run_threads(count: int, target: Callable[[int], Any], timeout: float) -> lis
     finally:
         sys.setswitchinterval(interval)
     if any(thread.is_alive() for thread in threads):
-        raise Hung(f"{sum(t.is_alive() for t in threads)} of {count} threads still running after {timeout:g} s")
+        raise Hung(f"{sum(t.is_alive() for t in threads)} of {count} threads still running after {timeout:g} s\n"
+                   + where_they_are(threads))
     return results
+
+
+def where_they_are(threads: list[threading.Thread]) -> str:
+    """The last frames of each thread still running: a timeout in a CI log says slow or stuck, and where."""
+    frames = sys._current_frames()
+    shown = []
+    for thread in threads:
+        frame = frames.get(thread.ident or 0)
+        if thread.is_alive() and frame is not None:
+            shown.append(f"  thread {thread.name}:\n" + "".join("    " + line for line in traceback.format_stack(frame, limit = 4)))
+    return "\n".join(shown[:8])
+
+
+def breathe() -> None:
+    """A reader's pause between checks: a loop that never yields starves the one thread the group waits for."""
+    time.sleep(0.0005)
 
 
 def result_of(call: Callable[[], Any]) -> tuple[Any, ...]:
@@ -487,6 +505,7 @@ def b5_churn(report: Report, s: Settings, count: int = 400) -> None:
             while not stop.is_set():
                 cls = rng.choice(lasting)
                 check(cls, rng.choice([c for c in lasting if c is not cls]), mine, "lasting")
+                breathe()
         return mine
 
     verdict(report, "B5 churn with readers", run_threads(max(2, s.threads), work, s.timeout))
@@ -553,12 +572,13 @@ def b6_new_shapes_past_the_limit(report: Report, s: Settings) -> None:
                 rng = random.Random(index)
                 while not finished.is_set():
                     if not made:
-                        time.sleep(0)                           # yield the GIL: a spin here starves the creators (Windows)
+                        breathe()                               # a spin here starves the creators (Windows)
                         continue
                     number, f, good = made[rng.randrange(len(made))]
                     right, refused = check(f, good)
                     if not (right and refused):
                         mine.append(("existing shape", number, right, refused))
+                    breathe()
         finally:
             if index < creators:
                 with lock:
