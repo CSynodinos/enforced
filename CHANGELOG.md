@@ -4,7 +4,25 @@ All notable changes to enforced. The format follows [Keep a Changelog](https://k
 the project uses [semantic versioning](https://semver.org/) (before 1.0, a minor or patch release may still change
 the API; such changes are listed under **Changed** and marked **breaking**).
 
-## [0.3.1] - 2026-12-09
+## [0.3.2] - 2026-12-10
+
+### Added
+
+- **Free-threaded Python is supported** (3.14t, with the GIL off; the classifier
+  `Programming Language :: Python :: Free Threading :: 3 - Stable`). CI runs it on Linux and Windows: the suite there,
+  and on Linux also the general path, the simulation and the stress scripts. A step fails if the GIL is on. `tests/stress/threads.py` puts many threads on
+  every piece of shared state: the first call, the compile, a dataclass's `__setattr__`, `Self` routing, the caches and
+  `dispatch`.
+
+### Fixed
+
+- **The call count that decides the compile lost calls under threads.** `calls += 1` is not atomic with the GIL off:
+  128 calls from 32 threads left 20 of 24 functions uncompiled (on the general path, correct but slower). The count is
+  an `itertools.count` now, for a wrapper and for a dataclass's `__setattr__`.
+- **A wrapper was generated once per racing thread** (up to 25 identical copies for one function). One thread
+  generates it now. The lock is never waited on: a thread that doesn't get it takes the general path for that call,
+  so the compile can't hang. Decorating costs about 0.1 µs more for it; calls cost the same.
+
 
 0.3.0 was tagged but never published to PyPI, so its changes (below) ship in this release.
 
@@ -232,6 +250,7 @@ No change to what a call does or returns.
 The releases up to 0.1.3 have no changelog entries: see the
 [tags](https://github.com/CSynodinos/enforced/tags) for their code.
 
+[0.3.2]: https://github.com/CSynodinos/enforced/compare/v0.3.1...v0.3.2
 [0.3.1]: https://github.com/CSynodinos/enforced/compare/v0.2.3...v0.3.1
 [0.3.0]: https://github.com/CSynodinos/enforced/compare/v0.2.3...v0.3.0
 [0.2.3]: https://github.com/CSynodinos/enforced/compare/v0.2.2...v0.2.3

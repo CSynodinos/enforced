@@ -9,7 +9,9 @@
 #   - on Linux only, the rest of enforced's checks: the simulation, the suite on the general path (ENFORCED_COMPILE_AFTER=64),
 #     the stress scripts at fewer rounds than their defaults, and the fuzz's corpus through both tiers.
 # Windows blocks a merge like Linux does.
-# Left out for now: free-threaded 3.14t (PYTHON_GIL=0), Part B of the stress brief; the benchmark.
+# free-threaded: 3.14t with the GIL off (0.3.2, PLAN_0.3.2.md), on Linux and Windows: the suite, and on Linux the simulation,
+# the stress scripts and threads.py (Part B) at more threads. A step fails the job when the GIL is on: it would then test nothing new.
+# Left out for now: the benchmark; the soak test and a thread sanitizer (PLAN_0.4.0.md).
 name: tests
 
 on:
@@ -82,6 +84,7 @@ jobs:
           python tests/stress/self_churn.py --rounds 1
           python tests/stress/code_cache.py --rounds 1
           python tests/stress/odd_callables.py --rounds 2
+          python tests/stress/threads.py --rounds 1 --threads 8
 
       - name: The fuzz's corpus through both tiers
         if: matrix.os == 'ubuntu-latest'
@@ -91,3 +94,44 @@ jobs:
           python tests/fuzz.py --dump out/compiled.jsonl --cases 20000
           python tests/fuzz.py --dump out/general.jsonl --cases 20000 --compile-after 1000000000
           python tests/fuzz.py --compare-dumps out/compiled.jsonl out/general.jsonl
+
+  free-threaded:
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    env:
+      PYTHON_GIL: "0"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.14t"
+      - run: pip install -e . pytest clitint
+
+      - name: The GIL is off
+        run: >-
+          python -c "import sys; assert not sys._is_gil_enabled(), 'the GIL is on, so this job would test nothing new'"
+
+      - name: Suite
+        run: python -m pytest -q tests
+
+      - name: Suite on the general path
+        if: matrix.os == 'ubuntu-latest'
+        run: python -m pytest -q tests
+        env:
+          ENFORCED_COMPILE_AFTER: "64"
+
+      - name: Simulation
+        if: matrix.os == 'ubuntu-latest'
+        run: python tests/simulation.py -q
+
+      - name: Stress scripts
+        if: matrix.os == 'ubuntu-latest'
+        run: |
+          python tests/stress/tiers.py --rounds 5
+          python tests/stress/self_churn.py --rounds 1
+          python tests/stress/code_cache.py --rounds 1
+          python tests/stress/threads.py --rounds 3 --threads 16

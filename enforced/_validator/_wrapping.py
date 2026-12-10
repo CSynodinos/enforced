@@ -12,6 +12,8 @@ from ._shared_names import BOOTSTRAP_CODE_KEY, CHECKER_CODE_KEY, FUNCTION_CODE_K
 from ._text import break_trace_colouring, describe_origin, made_dataclass, short_repr
 from typing import Any, Callable, TYPE_CHECKING
 from functools import cached_property, update_wrapper
+from itertools import count
+from threading import Lock
 from types import CodeType, FunctionType
 import builtins
 import inspect
@@ -110,15 +112,25 @@ def wrap_callable(
 
     #* Tiered compilation (see `_environment.COMPILE_AFTER`): the first calls take the general
     #* path, and the wrapper is compiled when the function has shown that it is called often.
+    #* `next(calls)` is one C call: no two threads get the same number, also with the GIL off
+    #* (`calls += 1` on a closure cell is not, and could compile a few calls late).
     compile_after = _environment.COMPILE_AFTER
-    calls = 0
+    calls = count(1)
+    #* One thread generates the wrapper; the others never wait for it (a lock that is waited on
+    #* can hang: a finalizer on the same thread, a fork). They take the general path, as before.
+    compiling = Lock()
 
     def install_compiled_wrapper() -> None:
         """Swap the stub's code for the generated wrapper, once the checker is ready (and only once)."""
-        if checker.ready and stub.__code__ is boot:
-            code, source = generate_wrapper(checker, check_return, is_async, ns, fallback, mark, kind)
-            stub.__code__ = code
-            stub.__enforced_source__ = source      # type: ignore[attr-defined]  # handy for debugging / introspection
+        #* Asked under the lock: a call that was already in the general path when another compiled it finds it done.
+        if checker.ready and compiling.acquire(False):
+            try:
+                if stub.__code__ is boot:
+                    code, source = generate_wrapper(checker, check_return, is_async, ns, fallback, mark, kind)
+                    stub.__code__ = code
+                    stub.__enforced_source__ = source      # type: ignore[attr-defined]  # handy for debugging / introspection
+            finally:
+                compiling.release()
 
     def improve(args: tuple[Any, ...]) -> None:
         #* After `_prepare`: what `upgrade` returns takes the defaults as the first call left them (converted).
@@ -134,11 +146,10 @@ def wrap_callable(
     #* seen on the first call: from then on the wrapper only passes the call on (`_unchecked`).
     if is_async:
         async def async_bootstrap(args: tuple[Any, ...], kwargs: dict[str, Any]) -> Any:
-            nonlocal calls
-            if calls == 0 and "__no_type_check__" in stub.__dict__:
+            n = next(calls)
+            if n == 1 and "__no_type_check__" in stub.__dict__:
                 return await _unchecked(stub, boot, ns, fn, kind)(*args, **kwargs)
-            calls += 1
-            if calls < compile_after:
+            if n < compile_after:
                 return await fallback(args, kwargs)
             try:
                 return await fallback(args, kwargs)
@@ -147,11 +158,10 @@ def wrap_callable(
         ns[BOOTSTRAP_CODE_KEY] = async_bootstrap
     else:
         def bootstrap(args: tuple[Any, ...], kwargs: dict[str, Any]) -> Any:
-            nonlocal calls
-            if calls == 0 and "__no_type_check__" in stub.__dict__:
+            n = next(calls)
+            if n == 1 and "__no_type_check__" in stub.__dict__:
                 return _unchecked(stub, boot, ns, fn, kind)(*args, **kwargs)
-            calls += 1
-            if calls < compile_after:
+            if n < compile_after:
                 #* on_error = "warn" for a dataclass: its storing __init__ from the first
                 #* construction. Behind the standard one a wrong argument is met twice (here, and
                 #* when it is assigned), and would be reported twice until the wrapper is compiled.

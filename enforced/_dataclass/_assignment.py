@@ -19,6 +19,8 @@ from ._field_messages import as_field_error
 from typing import Any, Callable, ClassVar, ForwardRef, get_origin
 from .._compat import Format, get_annotations
 from types import MemberDescriptorType
+from itertools import count
+from threading import Lock
 import dataclasses
 import inspect
 
@@ -193,7 +195,7 @@ def wrap_setattr(
     field_names = [f.name for f in dataclasses.fields(cls)] if names is None else names   # excludes ClassVar and InitVar
     field_set = frozenset(field_names)
     original_setattr = plain_setattr(cls)
-    impl: Any = None
+    setattr_impl: Any = None
     aside = False                                              # set by step_aside()
     published: dict[str, Any] | None = None                    # the generated function's globals, if a field skips
     report = field_reporter([cls], allow_subclass, convert, coerce, deep, warn, error)
@@ -266,36 +268,42 @@ def wrap_setattr(
 
     def ready() -> bool:
         """Generate and install the specialised __setattr__ (False while an annotation can't be resolved)."""
-        nonlocal impl
-        if impl is None:
-            impl = build()
-            if impl is None:
-                return False
-            if cls.__dict__.get("__setattr__") is __setattr__:
-                type.__setattr__(cls, "__setattr__", impl)   # later lookups skip this bootstrap
+        nonlocal setattr_impl
+        #* One thread builds it, the others never wait: they test field by field meanwhile (see `wrap_callable`).
+        if not building.acquire(False):
+            return setattr_impl is not None
+        try:
+            if setattr_impl is None:
+                made = build()
+                if made is None:
+                    return False
+                setattr_impl = made
+                if cls.__dict__.get("__setattr__") is __setattr__:
+                    type.__setattr__(cls, "__setattr__", setattr_impl)   # later lookups skip this bootstrap
+        finally:
+            building.release()
         return True
 
     def step_aside() -> None:
         """From now on, leave the instances of a decorated subclass to that subclass's own check."""
-        nonlocal aside, impl
+        nonlocal aside, setattr_impl
         if aside:
             return
         aside = True
-        stale, impl = impl, None                                # generated again on the next use, with the test
+        stale, setattr_impl = setattr_impl, None                                # generated again on the next use, with the test
         if stale is not None and cls.__dict__.get("__setattr__") is stale:
             type.__setattr__(cls, "__setattr__", __setattr__)
 
     #* Tiered, like a wrapper (see ``_environment.COMPILE_AFTER``): generating the function above
-    #* takes 150 µs, and a class whose instances are assigned to a few times never earns that
-    #* back. Until then each field has a test of its own, made when the field is first assigned.
+    #* only after a certain number of assignments have been made.
     compile_after = _environment.COMPILE_AFTER
-    assignments = 0
-    #* name -> the test of that field, None (nothing to test) or False (everything goes to the reporter).
+    assignments = count(1)      # yes this is low level atom
+    building = Lock()
     tests: dict[str, Any] = {}
     self_fields: set[str] = set()
     resolved: dict[str, Any] | None = None
 
-    def test_of(name: str) -> Any:
+    def compile_field_predicate(name: str) -> Any:
         nonlocal resolved
         if resolved is None:
             uses: dict[str, bool] = {}
@@ -312,21 +320,19 @@ def wrap_setattr(
         return test
 
     def __setattr__(self: Any, name: str, value: Any) -> None:
-        nonlocal assignments
         #* @no_type_check written above @dataclass marks the class after this was made: seen on first use.
-        if impl is None and vars(cls).get("__no_type_check__"):
+        if setattr_impl is None and vars(cls).get("__no_type_check__"):
             if cls.__dict__.get("__setattr__") is __setattr__:
                 type.__setattr__(cls, "__setattr__", original_setattr)
             original_setattr(self, name, value)
             return
-        assignments += 1
-        if assignments >= compile_after and ready():
-            impl(self, name, value)                         # type: ignore[misc]  # ready() has just made it
+        if next(assignments) >= compile_after and ready():
+            setattr_impl(self, name, value)                         # type: ignore[misc]  # ready() has just made it
             return
         if name in field_set and not (aside and type(self) is not cls and _governed_by_subclass(type(self), cls)):
             test = tests.get(name, tests)
             if test is tests:
-                test = test_of(name)
+                test = compile_field_predicate(name)
             #* The reporter does what the generated function does for a value that fails: converts
             #* it, lets it through for a subclass that retyped the field, or raises.
             if test is not None and (test is False or (name in self_fields and type(self) is not cls) or not test(value)):
@@ -339,7 +345,7 @@ def wrap_setattr(
         return None
 
     def mark() -> dict[str, Any] | None:
-        return published if impl is not None else None      # not made yet: the fields are simply checked again
+        return published if setattr_impl is not None else None      # not made yet: the fields are simply checked again
 
     return mark
 
