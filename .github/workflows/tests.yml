@@ -108,7 +108,8 @@ jobs:
       - run: pip install -e . pytest clitint
 
       - name: The GIL is off
-        run: python -c "import sys; assert not sys._is_gil_enabled(), 'the GIL is on: this job would test nothing new'"
+        run: >-
+          python -c "import sys; assert not sys._is_gil_enabled(), 'the GIL is on, so this job would test nothing new'"
 
       - name: Suite
         run: python -m pytest -q tests
