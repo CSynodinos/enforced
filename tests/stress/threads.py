@@ -82,7 +82,11 @@ def run_threads(count: int, target: Callable[[int], Any], timeout: float) -> lis
 
     threads = [threading.Thread(target = worker, args = (i,), daemon = True) for i in range(count)]
     interval = sys.getswitchinterval()
-    sys.setswitchinterval(1e-5)
+    #* A tiny interval makes a GIL build switch threads often, to provoke races. Not on Windows: there a GIL hand-off
+    #* waits on a coarse timer (about 1-15 ms), so each forced switch costs that, and a group ran 100x slower and past
+    #* its timeout (CI, 2026-12-10: every thread busy, none blocked). The GIL-off build doesn't use it either way.
+    if sys.platform != "win32":
+        sys.setswitchinterval(1e-5)
     try:
         for thread in threads:
             thread.start()
