@@ -43,7 +43,7 @@ Decorate a function, a class or a dataclass, and its type hints are checked on e
 
 ## Install
 
-enforced needs Python 3.12 or later, and nothing else. It supports free-threaded Python (3.14t, with the GIL off): the suite and a thread stress test run on it in CI.
+enforced needs Python 3.12 or later (tested on 3.12 to 3.15), and nothing else. It supports free-threaded Python (3.14t, with the GIL off): the suite and a thread stress test run on it in CI.
 
 From PyPI:
 
@@ -249,7 +249,9 @@ Built-in TypeModels, from `enforced.data_types`:
 | `Slug` | `my-post-2` | stripped and lower-cased |
 | `PhoneNumber` | E.164: `+44 20 7946 0958` | `+442079460958` |
 | `SecretStr` | any text | shown as `'**********'`; `.get_secret_value()` returns it |
-| `Port` | 1 to 65535 | `int` |
+| `Port` | 1 to 65535 | `int`; `str()` and f-strings show the number |
+| `IpAddress` | IPv4 or IPv6: `2001:DB8::0001` | canonical text, `2001:db8::1`; `.version`, `.is_private`, `.is_loopback` |
+| `HostPort` | `host:port`: `db.local:5432`, `[::1]:5432` | host lower-cased; `.host`, `.port` (a `Port`) |
 | `NonEmptyStr`, `AwareDatetime` | text that isn't blank, a `datetime` with a time zone | as given |
 | `Probability`, `Percentage`, `Number` | 0–1, 0–100, a finite number | `float` |
 | `PositiveInt`, `NegativeInt`, `NonNegativeInt` | what the name says | `int` |
@@ -271,6 +273,19 @@ Login("ana", "hunter2")   # -> Login(user='ana', password=SecretStr('**********'
 ```
 
 A `SecretStr` stays out of reprs, logs and error messages, but it is still a `str`: code that reads its characters gets the real text.
+
+```python
+from enforced.data_types import HostPort, IpAddress, Port
+
+target = HostPort(" DB.Local:5432 ")
+target                         # -> HostPort('db.local:5432')
+target.port                    # -> Port(5432)
+f"listening on {target.port}"  # -> 'listening on 5432'
+IpAddress("2001:DB8::0001")    # -> IpAddress('2001:db8::1')
+IpAddress("10.0.0.0/8")        # ValueError: must be one address, not a network (10.0.0.0/8)
+```
+
+An `IpAddress` is one address: a network, a scope (`%eth0`) and a port are refused, each with its reason. `HostPort` needs a port, and an IPv6 host in brackets.
 
 ### A value made of another: `Transform`
 

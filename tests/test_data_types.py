@@ -547,3 +547,180 @@ def test_the_annotated_types():
         assert "must be between 0 and 1" in _message(f, p = p)
     for pc in (-1, 100.5, float("inf")):
         assert "must be between 0 and 100" in _message(f, pc = pc)
+
+
+# ── IpAddress, HostPort (0.4.0, for kremy) ────────────────────────────────────
+
+from decimal import Decimal                                  # noqa: E402
+from fractions import Fraction                               # noqa: E402
+from enforced.data_types import HostPort, IpAddress          # noqa: E402
+
+
+@pytest.mark.parametrize("raw, stored, version, private, loopback", [
+    ("127.0.0.1", "127.0.0.1", 4, True, True),
+    (" 192.168.1.10 ", "192.168.1.10", 4, True, False),
+    ("8.8.8.8", "8.8.8.8", 4, False, False),
+    ("::1", "::1", 6, True, True),
+    ("::0001", "::1", 6, True, True),                       # canonical text
+    ("2001:DB8::0001", "2001:db8::1", 6, True, False),
+    ("2606:4700:4700::1111", "2606:4700:4700::1111", 6, False, False),
+])
+def test_ip_address_accepts_and_normalises(raw, stored, version, private, loopback):
+    address = IpAddress(raw)
+    assert address == stored and type(address) is IpAddress
+    assert (address.version, address.is_private, address.is_loopback) == (version, private, loopback)
+    assert pickle.loads(pickle.dumps(address)) == address and repr(address) == f"IpAddress({stored!r})"
+
+
+@pytest.mark.parametrize("raw, reason", [
+    ("10.0.0.0/8", "must be one address, not a network (10.0.0.0/8)"),
+    ("::1/128", "must be one address, not a network (10.0.0.0/8)"),
+    ("fe80::1%eth0", "must be an address without a scope (fe80::1%eth0)"),
+    ("1.2.3.4:80", "must be an address without a port: HostPort takes host:port"),
+    ("[::1]:80", "must be written without brackets (::1): HostPort takes [::1]:5432"),
+    ("[::1]", "must be written without brackets (::1): HostPort takes [::1]:5432"),
+    ("localhost", "must be an IPv4 address (192.168.1.1) or an IPv6 one (::1)"),
+    ("999.1.1.1", "must be an IPv4 address (192.168.1.1) or an IPv6 one (::1)"),
+    ("01.2.3.4", "must be an IPv4 address (192.168.1.1) or an IPv6 one (::1)"),   # a leading zero reads as octal elsewhere
+    ("db.local:80", "must be an IPv4 address (192.168.1.1) or an IPv6 one (::1)"),  # no address before the port
+    ("localhost:80", "must be an IPv4 address (192.168.1.1) or an IPv6 one (::1)"),
+    ("", "must be an IPv4 address (192.168.1.1) or an IPv6 one (::1)"),
+])
+def test_ip_address_refuses_with_its_reason(raw, reason):
+    with pytest.raises(ValueError) as info:
+        IpAddress(raw)
+    assert str(info.value) == reason
+
+
+@pytest.mark.parametrize("raw", [True, 1, 3232235777, None, b"1.2.3.4"])
+def test_ip_address_is_text_only(raw):
+    with pytest.raises(TypeError):
+        IpAddress(raw)
+
+
+@pytest.mark.parametrize("raw, stored, host, port", [
+    (" DB.Local:5432 ", "db.local:5432", "db.local", 5432),
+    ("localhost:8000", "localhost:8000", "localhost", 8000),
+    ("db_1:5432", "db_1:5432", "db_1", 5432),
+    ("10.0.0.5:80", "10.0.0.5:80", "10.0.0.5", 80),
+    ("[::1]:5432", "[::1]:5432", "::1", 5432),
+    ("[2001:DB8::1]:443", "[2001:db8::1]:443", "2001:db8::1", 443),
+    ("example.com.:65535", "example.com.:65535", "example.com.", 65535),
+    ("[::0001]:080", "[::1]:80", "::1", 80),                       # one endpoint, one value: as IpAddress writes it
+    ("db:0080", "db:80", "db", 80),
+])
+def test_host_port_accepts_and_normalises(raw, stored, host, port):
+    target = HostPort(raw)
+    assert target == stored and type(target) is HostPort
+    assert target.host == host and target.port == port and type(target.port) is Port
+    assert pickle.loads(pickle.dumps(target)) == target
+
+
+@pytest.mark.parametrize("raw, reason", [
+    ("db.local", "must have a port (host:port)"),
+    ("[::1]", "must have a port (host:port)"),
+    ("", "must have a port (host:port)"),
+    (":5432", "must have a host (host:port)"),
+    ("db.local:0", "the port must be a number from 1 to 65535"),
+    ("db.local:65536", "the port must be a number from 1 to 65535"),
+    ("db.local:", "the port must be a number from 1 to 65535"),
+    ("db.local:http", "the port must be a number from 1 to 65535"),
+    ("[::1]:", "the port must be a number from 1 to 65535"),
+    ("[::1]x80", "the port must be a number from 1 to 65535"),
+    ("::1:5432", "an IPv6 host must be written in brackets ([::1]:5432)"),
+    ("[::zz]:80", "the host is no valid IPv6 address"),
+    ("[::1:80", "the host is no valid IPv6 address"),
+    ("[fe80::1%eth0]:80", "the host is no valid IPv6 address"),
+    ("999.1.1.1:80", "the host is no valid IPv4 address"),
+    ("-db.local:80", "the host contains invalid characters"),
+    ("db..local:80", "the host contains invalid characters"),
+    ("db local:80", "must not contain spaces or control characters"),
+    ("db.local:80\n", None),
+])
+def test_host_port_refuses_with_its_reason(raw, reason):
+    if reason is None:                                       # a trailing newline is stripped, as other whitespace
+        assert HostPort(raw) == "db.local:80"
+        return
+    with pytest.raises(ValueError) as info:
+        HostPort(raw)
+    assert str(info.value) == reason
+
+
+def test_ip_address_and_host_port_through_the_checker():
+    @validate
+    def connect(address: IpAddress, target: HostPort) -> tuple:
+        return address, target
+
+    address, target = connect(" ::0001 ", "DB.local:5432")
+    assert (address, target) == ("::1", "db.local:5432") and (type(address), type(target)) == (IpAddress, HostPort)
+    message = _message(connect, "10.0.0.0/8", "db:1")
+    assert "For parameter address of <Function connect>: invalid 'IpAddress': must be one address, not a network (10.0.0.0/8) (Value: '10.0.0.0/8')" in message
+    with pytest.raises(InvalidDataError) as info:
+        connect("::1", "db.local")
+    [entry] = info.value.errors()
+    assert entry["type"] == "invalid" and entry["loc"] == ["target"] and entry["input"] == "db.local"
+    assert "must have a port (host:port)" in entry["msg"]
+
+
+# ── str() of a model: its value (0.4.0) ──────────────────────────────────────
+
+def test_str_of_a_model_is_its_value_for_every_base():
+    class Count(TypeModel[int]):
+        pass
+
+    class Ratio(TypeModel[float]):
+        pass
+
+    class Wave(TypeModel[complex]):
+        pass
+
+    class Name(TypeModel[str]):
+        pass
+
+    class Raw(TypeModel[bytes]):
+        pass
+
+    class Money(TypeModel[Decimal]):
+        pass
+
+    class Part(TypeModel[Fraction]):
+        pass
+
+    cases = [(Port(80), "80", "Port(80)"), (Count(3), "3", "Count(3)"), (Ratio(1.5), "1.5", "Ratio(1.5)"),
+             (Wave(1j), "1j", "Wave(1j)"), (Name("ana"), "ana", "Name('ana')"), (Raw(b"x"), "b'x'", "Raw(b'x')"),
+             (Money(Decimal("1.50")), "1.50", "Money(Decimal('1.50'))")]
+    for value, text, shown in cases:
+        assert str(value) == text and f"{value}" == text and repr(value) == shown, value
+    assert str(Part(Fraction(1, 3))) == "1/3"                # (its repr reads Part(Part(1, 3)): Fraction's own)
+    assert f"serving on {Port(8080)}" == "serving on 8080" and f"{Port(80):>5}" == "   80"
+    assert str(SecretStr("hunter2")) == "**********"     # a model's own __str__ still wins
+
+
+def test_print_of_a_model_shows_its_value(capsys):
+    print(Port(443), IpAddress("::1"))
+    assert capsys.readouterr().out == "443 ::1\n"
+
+
+def test_a_models_own_repr_is_what_str_shows():
+    #* A model that masks or rewords its value through __repr__ keeps doing so in str() and f-strings.
+    class Pin(TypeModel[int]):
+        def __repr__(self) -> str:
+            return "Pin(****)"
+
+    class Share(TypeModel[float]):
+        def __repr__(self) -> str:
+            return f"{float(self):g}%"
+
+    assert (str(Pin(1234)), f"{Pin(1)}", "%s" % Pin(2)) == ("Pin(****)", "Pin(****)", "Pin(****)")
+    assert str(Share(50.0)) == "50%" and f"{Share(12.5)}" == "12.5%"
+
+
+def test_a_url_subclass_may_change_the_host_rules():
+    class AnyHost(Url):
+        @classmethod
+        def _check_name(cls, host: str) -> None:
+            pass
+
+    assert AnyHost("http://-odd-:8080/x") == "http://-odd-:8080/x"
+    with pytest.raises(ValueError, match = "invalid characters"):
+        Url("http://-odd-:8080/x")
