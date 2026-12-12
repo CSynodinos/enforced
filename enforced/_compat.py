@@ -9,6 +9,7 @@ from types import UnionType
 from typing import Annotated, Any, Callable, Optional, Union
 import typing
 import dataclasses
+import re
 import sys
 
 __all__ = [
@@ -58,9 +59,35 @@ if sys.version_info >= (3, 14):
     #* A class's module as messages show it.
     PUBLIC_MODULES: dict[str, str] = {}
 
+    #* 3.15 writes a ``type`` alias with its qualname, and inside another annotation (or subscripted) with its module
+    #* too: ``tuple[__main__.Vec, int]``, ``__main__.Box[int]``, ``f.<locals>.Loc``, where 3.14 writes ``Vec``, ``Box``
+    #* and ``Loc``. Asked of Python, once: a message reads the same on every version (the fuzz's --compare-dumps
+    #* found it). 3.14's text is the reference, so only the aliases' names are put back into what ``str`` gives.
+    _ALIAS_PROBE = typing.TypeAliasType("_ALIAS_PROBE", int)
+    _QUALIFIED_ALIASES = repr(list[_ALIAS_PROBE]) != "list[_ALIAS_PROBE]"
+
     def annotation_text(annotation: Any) -> str:
-        """``str(annotation)``, as messages show it."""
-        return str(annotation)
+        """``str(annotation)``, as messages show it (as 3.14 writes it)."""
+        text = str(annotation)
+        if _QUALIFIED_ALIASES and not isinstance(annotation, str):
+            for alias in _aliases_in(annotation, set()):
+                qualname = getattr(alias, "__qualname__", alias.__name__)
+                written = rf"(?<![\w.])(?:{re.escape(alias.__module__)}\.)?{re.escape(qualname)}(?![\w.<>])"
+                text = re.sub(written, alias.__name__, text)
+        return text
+
+    def _aliases_in(annotation: Any, seen: set[int]) -> list[Any]:
+        """The ``type`` aliases an annotation names: itself, what it subscripts, and what is inside it."""
+        if id(annotation) in seen:
+            return []
+        seen.add(id(annotation))
+        if isinstance(annotation, typing.TypeAliasType):
+            return [annotation]
+        found = _aliases_in(getattr(annotation, "__origin__", None), seen)
+        parts = annotation if isinstance(annotation, list) else getattr(annotation, "__args__", ())
+        for part in parts if isinstance(parts, (tuple, list)) else ():
+            found += _aliases_in(part, seen)
+        return found
 
     def class_repr(cls: type) -> str:
         """``repr(cls)``, as messages show it."""
