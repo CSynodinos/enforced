@@ -1,5 +1,9 @@
 """InvalidDataError and Problem: what is wrong with a call, as data, and how both are pickled."""
 
+#* Lazy on 3.15 (PEP 810): `json` is for `e.json()` and `pickle` for pickling an error, so `import enforced`
+#* doesn't pay for them (2.3 ms of 28). Before 3.15 the list is an unused name and the
+#* imports below are as ever.
+__lazy_modules__ = ["json", "pickle"]
 from .._colours import colours_on, decide, decision, formatter, release, strip_colours
 from ._text import break_trace_colouring, made_dataclass, render_error, short_repr
 from ._lifetime import findable, frame_above

@@ -1,3 +1,7 @@
+#* Lazy on 3.15 (PEP 810): `ipaddress` and `urllib.parse` are read when a `Url`, `IpAddress` or `HostPort`
+#* checks a value, not when the types are defined (3.4 ms). Before 3.15 the list is an unused name and the
+#* imports below are as ever.
+__lazy_modules__ = ["ipaddress", "urllib.parse"]
 from ._validator._type_data_model import TypeModel
 from ._validator._checks import Check
 from typing import Annotated, Any
@@ -151,6 +155,43 @@ class Port(TypeModel[int]):
         return self >= 49152
 
 
+_LABEL = re.compile(r"(?!-)[\w-]{1,63}(?<!-)\Z")
+_PORT_TEXT = re.compile(r"[0-9]{1,5}\Z")
+
+
+def _check_host_name(host: str, missing: str) -> None:
+    """A host name or an IPv4 address, as ``Url`` and ``HostPort`` take it; ``missing`` is the reason for none."""
+    if not host:
+        raise ValueError(missing)
+    labels = host[:-1].split(".") if host.endswith(".") else host.split(".")   # a trailing dot: a full name
+    if len(host) > 253 or not all(_LABEL.match(label) for label in labels):
+        raise ValueError("the host contains invalid characters")
+    if len(labels) == 4 and all(label.isdigit() for label in labels):
+        try:
+            ipaddress.IPv4Address(host)
+        except ValueError:
+            raise ValueError("the host is no valid IPv4 address") from None
+
+
+def _check_port(port: str) -> str:
+    """The text after a host: ``":"`` and a number from 1 to 65535, as ``Url`` and ``HostPort`` take it; returns the number."""
+    if not port.startswith(":") or not _PORT_TEXT.match(port[1:]) or not 0 < int(port[1:]) < 65536:
+        raise ValueError("the port must be a number from 1 to 65535")
+    return port[1:]
+
+
+def _is_ipv4(text: str) -> bool:
+    try:
+        ipaddress.IPv4Address(text)
+    except ValueError:
+        return False
+    return True
+
+
+def _has_space(text: str) -> bool:
+    return any(c <= " " or c == "\x7f" for c in text)
+
+
 class Url(TypeModel[str]):
     """
     An ``http`` or ``https`` URL with a host: validated and normalised when it's created, a plain
@@ -177,14 +218,11 @@ class Url(TypeModel[str]):
         ... url.host        # 'shop.example'
         ... url.port        # 8443 (443 when none is written)
     """
-    _LABEL = re.compile(r"(?!-)[\w-]{1,63}(?<!-)\Z")
-    _PORT = re.compile(r"[0-9]{1,5}\Z")
-
     @classmethod
     def clean(cls, raw: str) -> str:
         text = raw.strip()
         #* Before urlsplit, which drops tabs and line breaks without a word.
-        if any(c <= " " or c == "\x7f" for c in text):
+        if _has_space(text):
             raise ValueError("must not contain spaces or control characters")
         scheme, colon, rest = text.partition(":")
         scheme = scheme.lower()
@@ -213,22 +251,13 @@ class Url(TypeModel[str]):
             port = ":" + port if _ else ""
             cls._check_name(host)
         if port:
-            if not port.startswith(":") or not cls._PORT.match(port[1:]) or not 0 < int(port[1:]) < 65536:
-                raise ValueError("the port must be a number from 1 to 65535")
+            _check_port(port)
         return f"{scheme}://{host.lower()}{port}{rest}"
 
     @classmethod
     def _check_name(cls, host: str) -> None:
-        if not host:
-            raise ValueError("must have a host (http://host/...)")
-        labels = host[:-1].split(".") if host.endswith(".") else host.split(".")   # a trailing dot: a full name
-        if len(host) > 253 or not all(cls._LABEL.match(label) for label in labels):
-            raise ValueError("the host contains invalid characters")
-        if len(labels) == 4 and all(label.isdigit() for label in labels):
-            try:
-                ipaddress.IPv4Address(host)
-            except ValueError:
-                raise ValueError("the host is no valid IPv4 address") from None
+        #* A class method still (a subclass may relax or tighten the host's rules); the rules are ``HostPort``'s too.
+        _check_host_name(host, "must have a host (http://host/...)")
 
     @property
     def scheme(self) -> str:
@@ -259,6 +288,122 @@ class Url(TypeModel[str]):
     def fragment(self) -> str:
         """What follows ``#``, without it."""
         return urlsplit(self).fragment
+
+
+class IpAddress(TypeModel[str]):
+    """
+    An IPv4 or IPv6 address, held as its canonical text: ``"::0001"`` becomes ``"::1"``, and an IPv6
+    address is lower-cased and shortened. Surrounding whitespace is stripped.
+
+    One address only: a network (``10.0.0.0/8``), a scope (``fe80::1%eth0``) and a port (``1.2.3.4:80``,
+    ``[::1]:80``) are refused, each with a reason that says which. ``HostPort`` takes an address with a port.
+
+    Properties:
+
+        * version: 4 or 6.
+        * is_private: True for an address of a private network (``10.0.0.1``, ``192.168.1.1``, ``fd00::1``).
+        * is_loopback: True for this machine (``127.0.0.1``, ``::1``).
+
+    Example:
+
+        >>> address = IpAddress(" 2001:DB8::0001 ")
+        ... address              # IpAddress('2001:db8::1')
+        ... address.version      # 6
+    """
+
+    @classmethod
+    def clean(cls, raw: str) -> str:
+        text = raw.strip()
+        if "/" in text:
+            raise ValueError("must be one address, not a network (10.0.0.0/8)")
+        if "%" in text:
+            raise ValueError("must be an address without a scope (fe80::1%eth0)")
+        if text.startswith("["):
+            raise ValueError("must be written without brackets (::1): HostPort takes [::1]:5432")
+        try:
+            return str(ipaddress.ip_address(text))
+        except ValueError:
+            pass
+        host, colon, _ = text.rpartition(":")
+        if colon and _is_ipv4(host):
+            raise ValueError("must be an address without a port: HostPort takes host:port")
+        raise ValueError("must be an IPv4 address (192.168.1.1) or an IPv6 one (::1)")
+
+    @property
+    def version(self) -> int:
+        """4 or 6."""
+        return ipaddress.ip_address(str.__str__(self)).version
+
+    @property
+    def is_private(self) -> bool:
+        """True for an address of a private network, as ``ipaddress`` reads it."""
+        return ipaddress.ip_address(str.__str__(self)).is_private
+
+    @property
+    def is_loopback(self) -> bool:
+        """True for this machine: ``127.0.0.0/8`` and ``::1``."""
+        return ipaddress.ip_address(str.__str__(self)).is_loopback
+
+
+class HostPort(TypeModel[str]):
+    """
+    A host and a port to connect to: ``"db.local:5432"``, ``"10.0.0.5:80"``, ``"[::1]:5432"``. The host
+    follows ``Url``'s rules (a name, an IPv4 address, or an IPv6 one in brackets) and the port ``Port``'s
+    (1 to 65535). Surrounding whitespace is stripped, a name lower-cased, an IPv6 address written in its
+    canonical form (as ``IpAddress`` does) and the port as a plain number: one endpoint, one value
+    (``"[::0001]:080"`` is ``"[::1]:80"``).
+
+    A port is required (a port alone is a ``Port``), and an IPv6 host must be written in brackets.
+
+    Properties:
+
+        * host: The host, lower-cased; an IPv6 address without its brackets.
+        * port: The port, as a ``Port``.
+
+    Example:
+
+        >>> target = HostPort(" DB.Local:5432 ")
+        ... target          # HostPort('db.local:5432')
+        ... target.host     # 'db.local'
+        ... target.port     # Port(5432)
+    """
+
+    @classmethod
+    def clean(cls, raw: str) -> str:
+        text = raw.strip()
+        if _has_space(text):
+            raise ValueError("must not contain spaces or control characters")
+        if text.startswith("["):
+            closing = text.find("]")
+            host, port = text[:closing + 1], text[closing + 1:]
+            try:
+                if closing < 0 or "%" in host:
+                    raise ValueError
+                host = f"[{ipaddress.IPv6Address(host[1:-1])}]"
+            except ValueError:
+                raise ValueError("the host is no valid IPv6 address") from None
+        else:
+            host, colon, number = text.rpartition(":")
+            if not colon:
+                raise ValueError("must have a port (host:port)")
+            if ":" in host:
+                raise ValueError("an IPv6 host must be written in brackets ([::1]:5432)")
+            _check_host_name(host, "must have a host (host:port)")
+            port = ":" + number
+        if not port:
+            raise ValueError("must have a port (host:port)")
+        return f"{host.lower()}:{int(_check_port(port))}"
+
+    @property
+    def host(self) -> str:
+        """The host, lower-cased; an IPv6 address without its brackets."""
+        host = str.__str__(self).rpartition(":")[0]
+        return host[1:-1] if host.startswith("[") else host
+
+    @property
+    def port(self) -> Port:
+        """The port, as a ``Port``."""
+        return Port(int(str.__str__(self).rpartition(":")[2]))
 
 
 class Slug(TypeModel[str]):

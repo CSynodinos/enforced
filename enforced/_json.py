@@ -5,6 +5,10 @@ so ``json.dumps`` writes its real text. Here it is written masked unless ``revea
 
 Not on any checking path: nothing here is imported by the checkers.
 """
+#* Lazy on 3.15 (PEP 810): `to_json` is the only user of these, and `enforced.data_types` brings `ipaddress`
+#* and `urllib.parse`: `import enforced` doesn't load them until `to_json` is called (or the types are imported). Before 3.15 the list is an unused name and the
+#* imports below are as ever.
+__lazy_modules__ = ["json", "enforced.data_types"]
 from .data_types import SecretStr
 from ._validator._transform import Transform
 from collections.abc import Mapping
@@ -116,6 +120,7 @@ def _plain(value: Any, reveal: bool, path: str, active: set[int]) -> Any:
             return [_plain(item, reveal, f"{path}[{i}]", active) for i, item in enumerate(value)]
         finally:
             active.discard(id(value))
+
     raise TypeError(f"to_json: a {type(value).__name__} can't be written as JSON{_where(path)}: {_shown(value)}")
 
 

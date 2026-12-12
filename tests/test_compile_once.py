@@ -149,3 +149,28 @@ def test_a_check_that_can_not_be_built_yet_is_built_once_the_name_exists(monkeyp
     assert Box.__dict__["__setattr__"] is not boot
     with pytest.raises(InvalidDataError):
         box.x = "no"
+
+
+# ── a plan published, `ready` not yet set (found by tests/stress/soak.py on 3.14t, 0.4.0) ───
+
+def test_a_call_that_finds_the_plan_before_ready_is_set_is_checked_as_after(monkeypatch):
+    #* ``_plan`` publishes the plan last and ``_make_ready`` sets ``ready`` a moment later. A call from another
+    #* thread in between went to the full path: the same message, but ``errors()`` said "error" for "binding".
+    monkeypatch.setattr(_environment, "COMPILE_AFTER", 10 ** 9)          # the general path: check_inputs itself
+
+    @validate
+    def f(a: int, b: str = "x", *, c: float = 1.0) -> tuple:
+        return a, b, c
+
+    assert f(1) == (1, "x", 1.0)                                         # prepared: a plan, and ready
+    checker = f.__globals__["_pv_checker"]
+    assert checker.plan is not None and checker.ready
+    checker.ready = False                                                # the moment between the two
+    for call, kind, text in [(lambda: f(1, "y", 3), "binding", "too many positional arguments"),
+                             (lambda: f(1, a = 2), "binding", "multiple values for argument 'a'"),
+                             (lambda: f(1, d = 4), "binding", "got an unexpected keyword argument 'd'"),
+                             (lambda: f("s"), "type", "expected type: 'int', got type 'str'")]:
+        with pytest.raises(InvalidDataError) as info:
+            call()
+        assert info.value.errors()[0]["type"] == kind and text in str(info.value)
+    assert f(2, c = 3) == (2, "x", 3.0)

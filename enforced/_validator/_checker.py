@@ -532,9 +532,13 @@ class PreparedChecker:
         full path looks for a better placement.
         """
         plan = self.plan
-        if plan is None and not self.ready:
+        #* A plan is published last by ``_plan``, and ``ready`` set a moment later: a thread that finds the plan
+        #* in between is as ready as one after. Read once, here, it was False for such a thread further down,
+        #* and a call that didn't bind went to the full path (the soak test, 3.14t: "error" for "binding").
+        ready = plan is not None or self.ready
+        if not ready:
             self._prepare(args)
-            plan = self.plan
+            plan, ready = self.plan, self.ready
         while plan is not None:                         # one round: ``break`` hands the call to the slower way
             n = len(args)
             if n > self.n_pos:
@@ -628,7 +632,7 @@ class PreparedChecker:
                 kwargs = new_kwargs
             return args, kwargs
 
-        if self.ready:
+        if ready:
             if plan is not None and (said := self._binding_error(args, kwargs)) is not None:
                 raise said_error(said, self.error)
             #* Without converters, _type_problems below answers "fine" just as well (it returns []),
@@ -650,7 +654,7 @@ class PreparedChecker:
                 return args, kwargs
         #* An argument too many, a name given twice, a keyword nobody takes: said at once, in the
         #* words Signature.bind uses, without running it (it takes 2 µs to arrive at the same sentence).
-        if self.ready and (said := self._binding_error(args, kwargs)) is not None:
+        if ready and (said := self._binding_error(args, kwargs)) is not None:
             raise said_error(said, self.error)
         #* Missing arguments, and whatever else doesn't bind: the full path (with realignment hints).
         try:

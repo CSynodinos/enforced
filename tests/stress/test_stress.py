@@ -10,6 +10,7 @@ import code_cache
 import mutation
 import odd_callables
 import self_churn
+import soak
 import threads
 import tiers
 
@@ -49,3 +50,9 @@ def test_a6_odd_callables_and_decorating_twice():
 def test_b_threads_on_what_is_shared():
     #* Fewer threads than the script's 16, and no GIL check: the suite may run on a build with the GIL.
     _passes(threads.main(rounds = 1, threads = 8, timeout = 60, check_gil = False))
+
+
+def test_soak_runs_and_finds_nothing_growing():
+    #* A few rounds of the groups that make and drop the most (the full soak is .github/workflows/soak.yml).
+    _passes(soak.main(minutes = 0, threads_per_group = 4, groups = "B5|B6 dispatch|B1 function", min_rounds = 6,
+                      check_gil = False, quiet = True))

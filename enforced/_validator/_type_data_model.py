@@ -1,5 +1,5 @@
 """TypeModel[T]: a single validated value that *is* a T (an ``Email`` is a ``str``)."""
-from typing import TYPE_CHECKING, Annotated, Any, ClassVar, Generic, Self, TypeVar
+from typing import TYPE_CHECKING, Annotated, Any, Callable, ClassVar, Generic, Self, TypeVar, cast
 from abc import ABCMeta
 from decimal import Decimal
 from fractions import Fraction
@@ -33,6 +33,18 @@ class ModelMeta(type):
     def __new__(mcls, name: str, bases: tuple[type, ...], namespace: dict[str, Any], **kwargs: Any) -> Any:
         namespace.setdefault("__slots__", ())
         return super().__new__(mcls, name, bases, namespace, **kwargs)
+
+
+def _value_text(base: type) -> Callable[[Any], str]:
+    """
+    ``__str__`` for a model of ``base``: the value's own text, where the model's ``repr`` is ``TypeModel``'s. A model
+    that writes a ``__repr__`` of its own (to mask or reword the value) is shown by it, as ``object.__str__`` did.
+    """
+    text = cast(Callable[[Any], str], base.__repr__)  # the base's own, unbound: ``int.__repr__(value)``
+
+    def __str__(self: Any) -> str:
+        return text(self) if type(self).__repr__ is _TypeModel.__repr__ else repr(self)
+    return __str__
 
 
 class _AbstractModelMeta(ModelMeta, ABCMeta):
@@ -74,8 +86,13 @@ class _TypeModel(Generic[T], metaclass = ModelMeta):
         made = cls._BASES.get(base)
         if made is None:
             meta = ModelMeta if type(base) is type else _AbstractModelMeta
-            made = cls._BASES[base] = meta(f"TypeModel[{base.__name__}]", (_TypeModel, base),
-                                           {"__slots__": (), "__base_type__": base, "__module__": __name__})
+            namespace: dict[str, Any] = {"__slots__": (), "__base_type__": base, "__module__": __name__}
+            #* `int`, `float` and `complex` have no `__str__` of their own: `object.__str__` calls `__repr__`, which
+            #* is the model's (`Port(80)`), so `str(port)` and an f-string printed that (0.4.0). Their `__repr__`
+            #* is the value's text. A base with its own `__str__` (`str`, `bytes`, `Decimal`, `Fraction`) keeps it.
+            if base.__str__ is object.__str__:
+                namespace["__str__"] = _value_text(base)
+            made = cls._BASES[base] = meta(f"TypeModel[{base.__name__}]", (_TypeModel, base), namespace)
         return made
 
     def __init_subclass__(cls, **kwargs: Any) -> None:

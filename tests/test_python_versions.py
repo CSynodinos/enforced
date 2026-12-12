@@ -1362,3 +1362,77 @@ def test_a_dump_makes_the_folder_it_is_written_to(tmp_path):
                           capture_output = True, text = True, cwd = ROOT)
     assert done.returncode == 0, done.stderr
     assert len(path.read_text().splitlines()) >= 5
+
+
+# ── a `type` alias inside another annotation (3.15, 0.4.0) ───────────────────
+
+type Pair = tuple[int, int]
+type Tag = str
+type Box[T] = list[T]
+
+
+def _local_aliases():
+    type Loc = int
+    type LocalBox[T] = list[T]
+    return Loc, LocalBox
+
+
+Loc, LocalBox = _local_aliases()
+
+
+class Holder:
+    type Inner = str
+
+
+@pytest.mark.parametrize("annotation, text", [
+    (tuple[Pair, int], "tuple[Pair, int]"),
+    (list[collections.abc.Sequence[tuple[Pair, type[int]]]], "list[collections.abc.Sequence[tuple[Pair, type[int]]]]"),
+    (dict[Tag, list[Pair]], "dict[Tag, list[Pair]]"),
+    (Callable[[Pair], Tag], "typing.Callable[[Pair], Tag]"),
+    (Annotated[list[Pair], "meta"], "typing.Annotated[list[Pair], 'meta']"),
+    (Pair, "Pair"),
+    (Box[int], "Box[int]"),                                   # subscripted: 3.15 writes its module at the top too
+    (tuple[Box[int], int], "tuple[Box[int], int]"),
+    (Loc, "Loc"),                                             # local: 3.15 writes its qualname, _local_aliases.<locals>.Loc
+    (tuple[Loc, LocalBox[Pair]], "tuple[Loc, LocalBox[Pair]]"),
+    (Holder.Inner, "Inner"),
+    (dict[Holder.Inner, Box[Loc]], "dict[Inner, Box[Loc]]"),
+])
+def test_a_type_alias_inside_an_annotation_is_written_by_its_name(annotation, text):
+    #* 3.15 writes it with its module (`tuple[tests.test_python_versions.Pair, int]`); messages keep 3.14's text.
+    assert annotation_text(annotation) == text
+
+
+def test_a_message_names_a_type_alias_inside_an_annotation_alike_on_every_version():
+    @validate(deep = True)
+    def f(x: tuple[Pair, int]) -> None:
+        pass
+
+    with pytest.raises(InvalidDataError) as info:
+        f(((1, 2),))
+    assert "expected type: tuple[Pair, int] with 2 items, got 1 item" in str(info.value)
+
+
+@pytest.mark.skipif(sys.version_info < (3, 14), reason = "3.12 and 3.13 write the text themselves (_written)")
+def test_taking_the_module_off_an_alias_leaves_any_other_text_as_it_is(monkeypatch):
+    #* The rewrite runs on 3.15 alone (asked of Python at import). Forced on, it must change nothing where Python already
+    #* writes the name (3.12 to 3.14), and take module and qualname off where it doesn't: on every version, the same text.
+    import enforced._compat as compat
+    monkeypatch.setattr(compat, "_QUALIFIED_ALIASES", True)
+    cases = [(tuple[Pair, int], "tuple[Pair, int]"), (dict[Tag, Tag], "dict[Tag, Tag]"), (Box[int], "Box[int]"),
+             (tuple[Loc, LocalBox[Pair]], "tuple[Loc, LocalBox[Pair]]"), (Callable[[Pair], Tag], "typing.Callable[[Pair], Tag]"),
+             (dict[Holder.Inner, Box[Loc]], "dict[Inner, Box[Loc]]"), (list[int], "list[int]"), ("Pair", "Pair")]
+    for annotation, text in cases:
+        assert compat.annotation_text(annotation) == text, annotation
+    #* What 3.15 writes, written out: the module and the qualname go, a longer name that starts the same stays.
+    class Written:
+        def __init__(self, alias: Any, text: str) -> None:
+            self.__args__, self.text = (alias,), text
+
+        def __str__(self) -> str:
+            return self.text
+
+    assert compat.annotation_text(Written(Pair, f"tuple[{Pair.__module__}.Pair, PairX, Pair]")) == "tuple[Pair, PairX, Pair]"
+    if hasattr(Loc, "__qualname__"):                    # 3.15: a local alias is written by its qualname
+        qualname = Loc.__qualname__
+        assert compat.annotation_text(Written(Loc, f"tuple[{Loc.__module__}.{qualname}, LocX, {qualname}]")) == "tuple[Loc, LocX, Loc]"

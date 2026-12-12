@@ -1,0 +1,68 @@
+# The thread sanitizer (0.4.0, PLAN_0.4.0.md section 3): CPython built free-threaded with --with-thread-sanitizer, the
+# suite and threads.py (B1-B6) run under it. enforced is pure Python, so what TSan can report is a race inside CPython's
+# own handling of what enforced shares between threads (a `__code__` swap, a dictionary, a weak reference). Each report
+# is triaged by hand, as enforced's or CPython's: the job uploads them and never fails on one (exitcode=0); it fails
+# only when the build or a test does. By hand only (no local compiler; the build takes about 10 minutes).
+name: thread sanitizer
+
+on:
+  workflow_dispatch:
+    inputs:
+      python:
+        description: "CPython version to build"
+        default: "3.14.10"
+
+permissions:
+  contents: read
+
+jobs:
+  tsan:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    env:
+      PY: ${{ inputs.python || '3.14.10' }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build CPython, free-threaded, with the thread sanitizer
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang libffi-dev libssl-dev zlib1g-dev libsqlite3-dev libbz2-dev liblzma-dev
+          curl -sSL "https://www.python.org/ftp/python/${PY}/Python-${PY}.tar.xz" | tar xJ
+          cd "Python-${PY}"
+          CC=clang CXX=clang++ ./configure --disable-gil --with-thread-sanitizer --prefix="$HOME/tsan-python" > /dev/null
+          make -j"$(nproc)" > /dev/null
+          make install > /dev/null
+          echo "$HOME/tsan-python/bin" >> "$GITHUB_PATH"
+
+      - name: Install enforced
+        env:
+          TSAN_OPTIONS: "report_bugs=0"
+        run: python3 -m pip install -e . pytest clitint
+
+      - name: The suite and threads.py, under the sanitizer
+        env:
+          PYTHON_GIL: "0"
+          #* CPython's own suppressions for the free-threaded build: what it knows of itself is not ours to triage.
+          TSAN_OPTIONS: >-
+            suppressions=${{ github.workspace }}/Python-${{ env.PY }}/Tools/tsan/suppressions_free_threading.txt
+            halt_on_error=0 exitcode=0 second_deadlock_stack=1 log_path=${{ github.workspace }}/tsan/report
+        run: |
+          mkdir -p tsan
+          python3 -c "import sys; assert not sys._is_gil_enabled(), 'the GIL is on'"
+          python3 -m pytest -q tests
+          python3 tests/stress/threads.py --rounds 1 --threads 8 --timeout 600
+
+      - name: Summary of the reports
+        if: always()
+        run: |
+          count=$(cat tsan/report.* 2>/dev/null | grep -c "WARNING: ThreadSanitizer" || true)
+          echo "ThreadSanitizer reports: ${count:-0}" | tee -a "$GITHUB_STEP_SUMMARY"
+          cat tsan/report.* 2>/dev/null | grep -A3 "WARNING: ThreadSanitizer" | head -200 >> "$GITHUB_STEP_SUMMARY" || true
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: tsan-reports
+          path: tsan/
+          if-no-files-found: ignore
