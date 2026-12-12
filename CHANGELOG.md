@@ -4,6 +4,39 @@ All notable changes to enforced. The format follows [Keep a Changelog](https://k
 the project uses [semantic versioning](https://semver.org/) (before 1.0, a minor or patch release may still change
 the API; such changes are listed under **Changed** and marked **breaking**).
 
+## [0.4.0] - 2026-12-12
+
+### Added
+
+- **`IpAddress` and `HostPort`** in `enforced.data_types` (for kremy). `IpAddress` is an IPv4 or IPv6 address held as
+  its canonical text (`"2001:DB8::0001"` is `"2001:db8::1"`), with `.version`, `.is_private` and `.is_loopback`; a
+  network, a scope and a port are refused, each with its own reason. `HostPort` is `host:port` (`db.local:5432`,
+  `[::1]:5432`): a host as `Url` takes one, a port as `Port` does; a name is lower-cased, an IPv6 host written as
+  `IpAddress` writes it and the port as a plain number, so one endpoint is one value. `.host`, and `.port` as a `Port`.
+- **Python 3.15** is supported and tested (Linux and Windows in CI, and the classifier). The suite, the simulation, the
+  fuzz and the stress scripts pass on 3.15.2, and the fuzz's outcomes compare equal with 3.14's.
+- **Lazy imports on 3.15** (PEP 810, `__lazy_modules__`): `json`, `pickle`, `ipaddress`, `urllib.parse` and the data
+  types are loaded where they are first needed (an error's `json()`, pickling, `to_json`, a `Url` checking a value).
+  `import enforced` on 3.15 goes from 32.6 to 28.2 ms (native disk, the median of 41 runs); 3.12 to 3.14 are unchanged.
+- **A soak test** (`tests/stress/soak.py --minutes N`): the thread groups round after round, with live objects, live
+  classes, every bounded cache and memory sampled after each round; it fails on a count that keeps growing. Weekly in
+  CI (`soak.yml`, 3.14t and 3.14), and a short run in the suite.
+- **A thread-sanitizer workflow** (`tsan.yml`, by hand): CPython built free-threaded with `--with-thread-sanitizer`, the
+  suite and `threads.py` under it, the reports uploaded for triage.
+
+### Fixed
+
+- **`str()` of an `int`, `float` or `complex` model was its repr**: `str(Port(80))` and `f"on {port}"` gave
+  `Port(80)`. They give `80` now; the repr is unchanged. A model with a `__repr__` of its own is still shown by it.
+  (`str`, `bytes`, `Decimal` and `Fraction` models already printed their value.)
+- **A race on the free-threaded build, found by the soak test**: a first call made from another thread in the moment
+  between a checker publishing its plan and calling itself ready went the full way, and a call that couldn't be bound
+  was an `"error"` in `errors()` instead of a `"binding"` (the same message). `check_inputs` takes a published plan as
+  ready. Seen once in 9 rounds of 48 threads on 3.14t; a test opens the moment by hand.
+- **A message showed a `type` alias with its module or qualname on 3.15** (`tuple[__main__.Vec, int]`,
+  `__main__.Box[int]`, `f.<locals>.Loc`, where 3.14 writes `Vec`, `Box[int]`, `Loc`). Messages read the same on every
+  version again.
+
 ## [0.3.2] - 2026-12-10
 
 ### Added
@@ -250,6 +283,7 @@ No change to what a call does or returns.
 The releases up to 0.1.3 have no changelog entries: see the
 [tags](https://github.com/CSynodinos/enforced/tags) for their code.
 
+[0.4.0]: https://github.com/CSynodinos/enforced/compare/v0.3.2...v0.4.0
 [0.3.2]: https://github.com/CSynodinos/enforced/compare/v0.3.1...v0.3.2
 [0.3.1]: https://github.com/CSynodinos/enforced/compare/v0.2.3...v0.3.1
 [0.3.0]: https://github.com/CSynodinos/enforced/compare/v0.2.3...v0.3.0

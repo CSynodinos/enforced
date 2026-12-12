@@ -89,6 +89,8 @@ from enforced.data_types import (
     SecretStr,
     Slug as DtSlug,                  # the simulation has a Slug model of its own (phase 6)
     Url,
+    IpAddress,
+    HostPort,
     )
 import enforced._environment as _environment
 
@@ -2496,6 +2498,20 @@ def dt_count(n: int) -> int:
 
 expect_message("... and never in a message", ("SecretStr('**********')",), dt_count, SecretStr("hunter2"), absent=("hunter2",))
 
+#* 0.4.0: IpAddress and HostPort (for kremy), and str() of an int / float model is its value.
+@validate
+def dt_connect(address: IpAddress, target: HostPort) -> tuple:
+    return address, target
+
+expect_value("IpAddress, HostPort: normalised through the checker", ("2001:db8::1", "db.local:5432", "db.local", 5432),
+             lambda: (lambda r: (r[0], r[1], r[1].host, r[1].port))(dt_connect("2001:DB8::0001", " DB.Local:5432 ")))
+expect_value("... their types", (IpAddress, HostPort, Port), lambda: (lambda r: (type(r[0]), type(r[1]), type(r[1].port)))(dt_connect("::1", "[::1]:80")))
+expect_message("IpAddress: a network is refused, with why", ("must be one address, not a network",), dt_connect, "10.0.0.0/8", "db:80")
+expect_message("HostPort: no port", ("must have a port (host:port)",), dt_connect, "::1", "db.local")
+expect_message("HostPort: an IPv6 host without brackets", ("must be written in brackets",), dt_connect, "::1", "::1:80")
+expect_value("str() and f-strings of a Port show the number; repr the model", ("80", "on 80", "Port(80)"),
+             lambda: (str(Port(80)), f"on {Port(80)}", repr(Port(80))))
+
 
 section("phase 6 · the Enforced base class")
 
@@ -2657,6 +2673,31 @@ def _record_order() -> Any:
     spec = {"object_name": "rv_order", "kwargs": {"x": "3"}, "coerce": True}
     validate_record({**spec, "record": {"x": int | float}})
     return validate_record({**spec, "record": {"x": float | int}})[1]["x"]
+
+
+section("phase 7 · soak (0.4.0): a call between the plan and `ready` is checked as one after")
+
+def _between_plan_and_ready() -> tuple:
+    #* ``_plan`` publishes the plan last, and ``ready`` is set a moment later; another thread's call in between
+    #* went to the full path: the same message, "error" for "binding" in errors() (the soak test on 3.14t).
+    before = _environment.COMPILE_AFTER
+    _environment.COMPILE_AFTER = 10 ** 9
+    try:
+        @validate
+        def between(a: int, b: str = "x") -> tuple:
+            return a, b
+    finally:
+        _environment.COMPILE_AFTER = before
+    between(1)
+    between.__globals__["_pv_checker"].ready = False
+    try:
+        between(1, "y", 3)
+    except InvalidDataError as e:
+        return e.errors()[0]["type"], strip_colours(str(e))
+    return ("accepted",)
+
+
+expect_value("... a call that doesn't bind is a binding error", ("binding", "too many positional arguments"), _between_plan_and_ready)
 
 
 section("phase 7 · review: bad values are no longer accepted")
