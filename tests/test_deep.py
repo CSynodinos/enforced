@@ -1303,3 +1303,71 @@ def test_the_written_out_converters_answer_as_the_general_ones(flags):
                 assert node.check(out), (annotation, v, out)
                 assert converter(out) is out or show(converter(out)) == show(out)
     assert written > 1000 or not (flags[1] or flags[2])          # nothing converts without convert or coerce
+
+
+# ── a list of rows: the conversion and the errors start at the row the test stopped at ──────────
+
+class _Line(typing.TypedDict):
+    sku: str
+    qty: int
+    price: float
+    tags: list[str]
+
+
+class _Row(typing.TypedDict):
+    id: int
+    items: list[_Line]
+    note: str | None
+
+
+def _line(j: int) -> dict:
+    return {"sku": f"s{j}", "qty": j, "price": 1.5, "tags": ["a"]}
+
+
+def _row(i: int) -> dict:
+    return {"id": i, "items": [_line(j) for j in range(3)], "note": None}
+
+
+def test_a_wrong_row_after_good_ones_is_reported_by_its_place():
+    @validate(deep = True)
+    def f(rows: list[_Row]) -> list:
+        return rows
+
+    rows = [_row(i) for i in range(10)]
+    rows[7]["items"][2]["qty"] = "many"
+    for _ in range(3):                                          # both tiers, and the noted stop read each time
+        with pytest.raises(InvalidDataError) as info:
+            f(rows)
+        (problem,) = info.value.errors()
+        assert problem["loc"] == ["rows", 7, "items", 2, "qty"]
+
+
+def test_rows_that_convert_after_the_stop_keep_the_rows_before_it():
+    @validate(deep = True)
+    def f(rows: list[_Row]) -> list:
+        return rows
+
+    rows = [_row(i) for i in range(6)]
+    rows[4]["items"][0]["price"] = 2                            # an int for a float: converted
+    for _ in range(3):
+        out = f(rows)
+        assert out is not rows and out[:4] == rows[:4] and all(a is b for a, b in zip(out[:4], rows[:4]))
+        assert out[4]["items"][0]["price"] == 2.0 and type(out[4]["items"][0]["price"]) is float
+        assert rows[4]["items"][0]["price"] == 2                # the caller's rows are not changed
+
+
+def test_a_stop_noted_for_other_rows_is_not_used():
+    @validate(deep = True)
+    def f(rows: list[_Row]) -> list:
+        return rows
+
+    bad = [_row(i) for i in range(5)]
+    bad[3]["id"] = "x"
+    with pytest.raises(InvalidDataError):
+        f(bad)
+    other = [_row(i) for i in range(5)]
+    other[0]["id"] = "y"                                        # before where the other list stopped
+    other[4]["note"] = 3
+    with pytest.raises(InvalidDataError) as info:
+        f(other)
+    assert [p["loc"] for p in info.value.errors()] == [["rows", 0, "id"], ["rows", 4, "note"]]

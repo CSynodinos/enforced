@@ -17,10 +17,18 @@ import re
 Number = Annotated[float, Check(math.isfinite)]
 
 
+#* A finite number with a sign (0.5.0, for daemonlib: a timeout, a grace period, a size). Built on ``Number``, so the
+#* finite check runs first and the sign second; ``Annotated`` inside ``Annotated`` flattens into one list of checks.
+PositiveNumber = Annotated[Number, Check(lambda x: x > 0)]
+NegativeNumber = Annotated[Number, Check(lambda x: x < 0)]
+NonNegativeNumber = Annotated[Number, Check(lambda x: x >= 0)]
+
+
 # Common numeric type annotations for validation.
 PositiveInt = Annotated[int, Check(lambda x: x > 0)]
 NegativeInt = Annotated[int, Check(lambda x: x < 0)]
 NonNegativeInt = Annotated[int, Check(lambda x: x >= 0)]
+#* These take an infinity (``inf > 0``): for a finite one, ``PositiveNumber``, ``NegativeNumber``, ``NonNegativeNumber``.
 PositiveFloat = Annotated[float, Check(lambda x: x > 0)]
 NegativeFloat = Annotated[float, Check(lambda x: x < 0)]
 NonNegativeFloat = Annotated[float, Check(lambda x: x >= 0)]

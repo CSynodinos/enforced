@@ -1,5 +1,6 @@
 """The ready-made types in enforced.data_types, on their own and through the checker."""
 from typing import Any, get_args
+import math
 import pickle
 import re
 
@@ -724,3 +725,82 @@ def test_a_url_subclass_may_change_the_host_rules():
     assert AnyHost("http://-odd-:8080/x") == "http://-odd-:8080/x"
     with pytest.raises(ValueError, match = "invalid characters"):
         Url("http://-odd-:8080/x")
+
+
+# ── PositiveNumber, NegativeNumber, NonNegativeNumber (0.5.0, for daemonlib) ───
+
+from enforced.data_types import NegativeNumber, NonNegativeNumber, PositiveNumber   # noqa: E402
+
+_SIGNED = {"positive": PositiveNumber, "negative": NegativeNumber, "non_negative": NonNegativeNumber}
+_SIGN_CHECK = {"positive": "x > 0", "negative": "x < 0", "non_negative": "x >= 0"}
+
+
+def _signed(kind: str):
+    @validate
+    def take(x: _SIGNED[kind]) -> float:                     # type: ignore[valid-type]
+        return x
+    return take
+
+
+@pytest.mark.parametrize("kind, given, got", [
+    ("positive", 5, 5.0), ("positive", 0.25, 0.25), ("positive", 1e308, 1e308),
+    ("negative", -5, -5.0), ("negative", -0.25, -0.25),
+    ("non_negative", 0, 0.0), ("non_negative", 5, 5.0), ("non_negative", 0.0, 0.0), ("non_negative", -0.0, -0.0),
+])
+def test_a_signed_number_takes_its_sign_and_makes_an_int_a_float(kind, given, got):
+    taken = _signed(kind)(given)
+    assert taken == got and type(taken) is float and math.copysign(1, taken) == math.copysign(1, got)   # -0.0 stays -0.0
+
+
+@pytest.mark.parametrize("kind, given", [
+    ("positive", 0), ("positive", -1), ("positive", -0.5),
+    ("negative", 0), ("negative", 1), ("negative", 0.5),
+    ("non_negative", -1), ("non_negative", -0.5),
+])
+def test_a_signed_number_refuses_the_wrong_sign(kind, given):
+    assert _message(_signed(kind), given) == (
+        "1 problem found in call:\n"
+        f"    -> For parameter x of <Function take>: invalid 'float': failed check {_SIGN_CHECK[kind]} (Value: {given!r})"
+        )
+
+
+@pytest.mark.parametrize("kind", ["positive", "negative", "non_negative"])
+@pytest.mark.parametrize("given", [float("inf"), float("-inf"), float("nan")])
+def test_a_signed_number_refuses_what_is_not_finite_before_its_sign(kind, given):
+    #* -inf is negative and inf positive: the finite check comes first, so they are refused by it, whatever the sign.
+    assert _message(_signed(kind), given) == (
+        "1 problem found in call:\n"
+        f"    -> For parameter x of <Function take>: invalid 'float': failed check isfinite (Value: {given!r})"
+        )
+
+
+@pytest.mark.parametrize("kind", ["positive", "negative", "non_negative"])
+def test_a_signed_number_is_number_with_one_check_more(kind):
+    args = get_args(_SIGNED[kind])
+    assert args[0] is float and len(args) == 3
+    assert args[1] is get_args(Number)[1]                    # Number's own check, first
+
+
+@pytest.mark.parametrize("given", ["5", True, None, [1]])
+def test_a_signed_number_is_still_a_number_first(given):
+    message = _message(_signed("non_negative"), given)
+    assert "For parameter x of <Function take>:" in message and "failed check" not in message
+
+
+def test_a_signed_number_under_coerce_reads_text_then_checks_it():
+    @validate(coerce = True)
+    def take(x: NonNegativeNumber) -> float:
+        return x
+    assert take("5") == 5.0 and type(take("5")) is float
+    assert "failed check isfinite (Value: 'inf')" in _message(take, "inf")
+    assert "failed check x >= 0 (Value: '-1')" in _message(take, "-1")
+
+
+def test_the_float_types_still_take_an_infinity():
+    #* Unchanged: whoever relies on it keeps it. The *Number types are the finite ones.
+    from enforced.data_types import NonNegativeFloat, PositiveFloat
+
+    @validate
+    def take(a: PositiveFloat, b: NonNegativeFloat) -> tuple:
+        return a, b
+    assert take(float("inf"), float("inf")) == (float("inf"), float("inf"))

@@ -1,6 +1,6 @@
 """How values, types and origins are shown in a message, and how an error's lines are put together."""
 from .._compat import class_repr, PUBLIC_MODULES
-from .._colours import colours_on, decide, escapes, formatter, release
+from .._colours import colours_on, decide, escapes, formatter, release, strip_colours
 from types import BuiltinFunctionType, FunctionType
 from typing import Any, TYPE_CHECKING
 
@@ -80,6 +80,20 @@ def describe_origin(origin_obj: Any) -> str:
         return rich if on else plain
     owner = getattr(origin_obj, OWNER_ATTR, None)
     return _label(origin_obj, owner, getattr(origin_obj, "__name__", type(origin_obj).__name__), colours_on())
+
+
+def plain_origin(origin_obj: Any) -> str:
+    """
+    ``describe_origin`` without colours, as ``strip_colours`` gives it (``errors()``). The plain label a
+    function keeps is that already, unless a name in it holds an escape sequence of its own.
+    """
+    if type(origin_obj) is FunctionType:
+        own = origin_obj.__dict__
+        kept = own.get(_LABEL)
+        if kept is not None and kept[0] == id(origin_obj) and kept[1] is own.get(OWNER_ATTR) \
+                and own.get(VERSION_ATTR) is None and "\x1b" not in kept[2]:
+            return kept[2]
+    return strip_colours(describe_origin(origin_obj))
 
 
 def _label(origin_obj: Any, owner: Any, name: str, on: bool) -> str:
@@ -180,13 +194,34 @@ def bounded_repr(value: Any, budget: int, _inside: tuple[int, ...] = ()) -> str:
     return opening + ", ".join(parts) + closing
 
 
+#* ``_errors.Problem``, set there at import (this module comes first): ``render_error`` reads the text of
+#* one of exactly that class itself, and leaves anything else (a subclass's own ``__str__``) to ``str``.
+PROBLEM: Any = None
+
+
 def render_error(problems: "list[Problem]", context: str) -> str:
     noun = "problem" if len(problems) == 1 else "problems"
     #* Coloured or not: asked once for the whole message (what ``one_decision`` does, without the
     #* context manager: this runs for every message that is read).
     on = decide()
     try:
-        lines = str(problems[0]) if len(problems) == 1 else "\n    -> ".join([str(p) for p in problems])
+        #* Each problem's text as ``Problem.__str__`` makes it once decided, written out here: it
+        #* saved that method's frame and its ``decision()`` call per problem (one is 30% of a message).
+        if len(problems) == 1:
+            problem = problems[0]
+            lines = problem._text if type(problem) is PROBLEM else str(problem)
+            if lines is None:
+                render: Any = problem._render
+                lines = problem._text = str(render[0](problem, *render[1:]) if type(render) is tuple else render())
+        else:
+            texts: list[str] = []
+            for problem in problems:
+                text = problem._text if type(problem) is PROBLEM else str(problem)
+                if text is None:
+                    render = problem._render
+                    text = problem._text = str(render[0](problem, *render[1:]) if type(render) is tuple else render())
+                texts.append(text)
+            lines = "\n    -> ".join(texts)
         if on:
             red, plain, bold, unbold = _COUNT or _count_styles()
             return f"{bold}{unbold}{red}{len(problems)}{plain} {noun} found in {context}:\n    -> {lines}"

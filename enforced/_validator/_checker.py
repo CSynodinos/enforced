@@ -5,7 +5,7 @@ from ._container import matches_type, TypeContainer, TypeUnion
 from ._defaults import check_defaults, IN_PLACE, PASSED, copy_with_defaults
 from ._errors import pending_error, Problem, retype, said_error, step, InvalidDataError, WarnAs, warn_of
 from .._colours import colours_on
-from ._lifetime import can_go
+from ._lifetime import CACHE_LOCK, can_go, make_room
 from ._messages import invalid_head, invalid_tail, missing_msg, only_instances, type_head, type_tail, type_tail_parts
 from ._text import short_repr
 from ._text import OWNER_ATTR
@@ -14,7 +14,7 @@ from ._scope import resolver
 from ._signatures import own_signature, signature_of, typed_kwargs
 from ._slow_path import full_check, validate_return_pipeline
 from ._specs import (
-    always_false, args_node, compile_converter, compile_spec, deep_converter, deep_node, predicate, SLOW,
+    always_false, args_node, compile_converter, compile_spec, compiled, shape_of, deep_converter, deep_node, predicate, SLOW,
     unpacked_tuple,
     )
 from ._type_conversion import explains, FAILED, is_model, REJECTED
@@ -240,26 +240,32 @@ class PreparedChecker:
         for name, annotation in record.items():
             if name == "return":
                 continue
-            spec = compile_spec(annotation, self.allow_subclass, name, self.deep, self.convert, self.coerce, resolve)
+            if self.deep:
+                spec = compile_spec(annotation, self.allow_subclass, name, True, self.convert, self.coerce, resolve)
+                compiled_check = shallow_converter = None
+            else:
+                #* The same annotations come back in function after function: worked out once (``compiled``).
+                spec, compiled_check, shallow_converter = compiled(annotation, self.allow_subclass, self.convert, self.coerce)
             if spec is SLOW:
                 cacheable = False       # e.g. forward ref not defined yet: retry on the next call
-                spec = ("pred", always_false)
+                spec, compiled_check = ("pred", always_false), always_false
             specs[name] = spec          # type: ignore[assignment]
-            compiled = predicate(spec) # type: ignore[arg-type]
+            check = predicate(spec) if self.deep else compiled_check     # type: ignore[arg-type]
             if name == var_pos:
-                var_pos_check = compiled
+                var_pos_check = check
             elif name == var_kw:
-                var_kw_check = compiled
-            elif compiled is not None:
-                checks[name] = compiled   # type: ignore[assignment]
+                var_kw_check = check
+            elif check is not None:
+                checks[name] = check   # type: ignore[assignment]
             if name in nodes and nodes[name] is not SLOW and (self.convert or self.coerce):
                 #* The node that reports the errors converts too: where it stopped is kept on it
                 #* (``_deep._stopped``), and an annotation that names a local class isn't cached, so a
                 #* second compile would make a second node.
                 converter = deep_converter(nodes[name])
+            elif self.deep:
+                converter = compile_converter(annotation, self.allow_subclass, name, self.convert, self.coerce, True, resolve)
             else:
-                converter = compile_converter(annotation, self.allow_subclass, name, self.convert, self.coerce, self.deep,
-                                               resolve)
+                converter = shallow_converter
             if converter is not None:
                 converters[name] = converter
 
@@ -270,13 +276,17 @@ class PreparedChecker:
             rt = record["return"]
             rt = type(None) if rt is None else rt
             _, ret_convert, ret_coerce = ret_flags
-            spec = compile_spec(rt, self.allow_subclass, "return", self.deep, ret_convert, ret_coerce, resolve)
+            if self.deep:
+                spec = compile_spec(rt, self.allow_subclass, "return", True, ret_convert, ret_coerce, resolve)
+                ret_conv = compile_converter(rt, self.allow_subclass, "return", ret_convert, ret_coerce, True, resolve)
+            else:
+                spec, ret_check, ret_conv = compiled(rt, self.allow_subclass, ret_convert, ret_coerce)
             if spec is SLOW:
                 cacheable = False
-                spec = ("pred", always_false)
+                spec, ret_check = ("pred", always_false), always_false
+            elif self.deep:
+                ret_check = predicate(spec)  # type: ignore[arg-type]
             ret_spec = spec             # type: ignore[assignment]
-            ret_check = predicate(spec)  # type: ignore[arg-type]
-            ret_conv = compile_converter(rt, self.allow_subclass, "return", ret_convert, ret_coerce, self.deep, resolve)
 
         self.record = record
         self.nodes = nodes
@@ -872,10 +882,15 @@ def _render_type(problem: Problem, checker: PreparedChecker) -> str:
     fn, name, value = checker.fn, problem.parameter, problem.value
     on, owner = colours_on(), getattr(fn, OWNER_ATTR, None)
     cls = type(value)
+    heads = checker.heads
+    #* The template is looked for first: a class that can go is never a key, so a template found
+    #* is of one that can't, and ``can_go`` (a walk of the module for a class of the program) is
+    #* asked only where there is none yet. A lookup by a class doesn't keep it.
+    template = None if heads is None else heads.get(("template", name, cls, on, owner))
+    if template is not None:
+        return template[0] + short_repr(value) + template[1]
     if can_go(cls):
         return _type_head(problem, checker, on, owner) + type_tail(value)
-    heads = checker.heads
-    template = None if heads is None else heads.get(("template", name, cls, on, owner))
     if template is None:
         opening, closing = type_tail_parts(cls)
         template = (_type_head(problem, checker, on, owner) + opening, closing)
@@ -916,6 +931,27 @@ def _only_type(name: str, annotation: Any, tolerant: bool, coerce: bool = False)
     ``Url | None``), that class: the converter has just run its ``clean`` and left the reason in
     ``REJECTED``, and ``_invalid_reason`` would ask that one model and no other.
     """
+    shape = shape_of(annotation)
+    if shape is not None:
+        #* No ``Annotated`` in it (``shape_of``), so no container is handed out: the answer is the same
+        #* for every annotation written the same way, and kept (``_ONLY_TYPES``).
+        key = (shape, tolerant, coerce)
+        found = _ONLY_TYPES.get(key)
+        if found is None:
+            found = _only_type_of(name, annotation, tolerant, coerce)
+            with CACHE_LOCK:
+                make_room(_ONLY_TYPES, 4096)
+                _ONLY_TYPES[key] = found
+        return found
+    return _only_type_of(name, annotation, tolerant, coerce)
+
+
+#* (shape, tolerant, coerce) -> what ``_only_type`` answers: see there.
+_ONLY_TYPES: dict[tuple, tuple[Any, Any]] = {}
+
+
+def _only_type_of(name: str, annotation: Any, tolerant: bool, coerce: bool) -> tuple[Any, Any]:
+    """``_only_type``, worked out."""
     try:
         container = TypeContainer(None, name, None, annotation)
         targets = container._expected_type

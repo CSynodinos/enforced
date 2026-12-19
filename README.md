@@ -254,6 +254,7 @@ Built-in TypeModels, from `enforced.data_types`:
 | `HostPort` | `host:port`: `db.local:5432`, `[::1]:5432` | host lower-cased; `.host`, `.port` (a `Port`) |
 | `NonEmptyStr`, `AwareDatetime` | text that isn't blank, a `datetime` with a time zone | as given |
 | `Probability`, `Percentage`, `Number` | 0–1, 0–100, a finite number | `float` |
+| `PositiveNumber`, `NegativeNumber`, `NonNegativeNumber` | a finite number of that sign (no `inf`, no `nan`; `PositiveFloat` and the like take `inf`) | `float` |
 | `PositiveInt`, `NegativeInt`, `NonNegativeInt` | what the name says | `int` |
 
 ```python

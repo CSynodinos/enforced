@@ -124,6 +124,34 @@ def f_tuple_run(a: tuple[int, ...]): return a
 def f_parse(a: int, b: float, c: bool): return a
 def f_rows(a: list[Movie]): return a
 async def af_2(a: int, b: str): return a
+
+# Complex workloads: the shapes of real request bodies, configs and signatures.
+class Address(TypedDict):
+    street: str
+    city: str
+    zip: str
+
+class LineItem(TypedDict):
+    sku: str
+    qty: int
+    price: float
+    tags: list[str]
+
+class Payload(TypedDict):
+    id: int
+    customer: str
+    address: Address
+    items: list[LineItem]
+    note: str | None
+
+def c_payload(a: Payload): return a
+def c_payloads(a: list[Payload]): return a
+def c_nested(a: dict[str, list[dict[str, int | None]]]): return a
+def c_config(a: dict[str, dict[str, list[float]]]): return a
+def c_tuples(a: list[tuple[int, str, float]]): return a
+def c_union_containers(a: list[int] | dict[str, int] | None, b: tuple[str, ...] | None = None): return a
+def c_signature(user_id: int, name: str, email: str | None = None, *, role: Literal["admin", "user", "guest"] = "user",
+                tags: list[str] | None = None, score: float = 0.0, active: bool = True, limit: int | None = None): return user_id
 def m_2(self, a: int, b: str): return a          # attached to a class per library
 
 # Coverage probes: each returns its argument so coercion can be detected.
@@ -176,6 +204,11 @@ CLASS_SPECS: list[tuple[str, Callable[[dict[str, type]], list[tuple[str, Any, An
     ("Order", lambda B: [
         ("id", int, NO_DEFAULT), ("customer", B["Customer"], NO_DEFAULT),
         ("items", list[B["Item"]], NO_DEFAULT), ("note", str | None, None),
+        ]),
+    ("Record", lambda B: [
+        ("id", int, NO_DEFAULT), ("name", str, NO_DEFAULT), ("tags", list[str], NO_DEFAULT), ("email", str | None, None),
+        ("score", float, 0.0), ("active", bool, True), ("limit", int | None, None),
+        ("ratio", float, 1.0), ("kind", str, "user"), ("parent", int | None, None),
         ]),
     ]
 
@@ -466,6 +499,7 @@ class Case:
 
 S_CALLS, S_COLL, S_CLASS, S_ERR, S_SCALE = "Function calls", "Collections", "Classes", "Errors (raise + catch)", "Scaling"
 S_VALID = "Validated values"
+S_COMPLEX = "Complex workloads"
 #* What only enforced has: the decorators without the decorator, Self that follows the class of the
 #* call, protect. Kind "own": the code runs against the enforced module itself (``E``), every other
 #* column is n/a. The rows are there to watch these paths from run to run (--baseline).
@@ -577,6 +611,9 @@ for _ in range(100):
 """
 
 _list = lambda n: (lambda T: {"v": list(range(n))})
+_payload = lambda i: {"id": i, "customer": f"c{i}", "address": {"street": "1 Main St", "city": "Athens", "zip": "10431"},
+                      "items": [{"sku": f"s{j}", "qty": j + 1, "price": 9.5 + j, "tags": ["a", "b"]} for j in range(5)],
+                      "note": None if i % 2 else "fragile"}
 _movie = lambda T: {"v": {"title": "Heat", "year": 1995, "rating": 8.3, "tags": ["crime", "drama"]}}
 
 CASES: list[Case] = [
@@ -645,6 +682,31 @@ CASES: list[Case] = [
     Case(S_VALID, "email · already valid str", "fn", "v_email", "F('ana@example.com')", probes = ("email_reject",)),
     Case(S_VALID, "email · normalised (domain lower-cased)", "fn", "v_email", "F('Ana@Example.COM')", probes = ("email_reject",)),
 
+    Case(S_COMPLEX, "nested payload · TypedDict with address + 5 line items", "fn", "c_payload", "F(v)",
+         values = lambda T: {"v": _payload(1)}, probes = ("typed_dict", "list_last")),
+    Case(S_COMPLEX, "list of 20 nested payloads (≈ 340 values)", "fn", "c_payloads", "F(v)",
+         values = lambda T: {"v": [_payload(i) for i in range(20)]}, probes = ("typed_dict", "list_last")),
+    Case(S_COMPLEX, "dict[str, list[dict[str, int | None]]] (5 × 5 × 4)", "fn", "c_nested", "F(v)",
+         values = lambda T: {"v": {f"k{i}": [{f"f{k}": (None if k == 3 else k) for k in range(4)} for _ in range(5)] for i in range(5)}},
+         probes = ("dict_value", "list_last", "optional")),
+    Case(S_COMPLEX, "config · dict[str, dict[str, list[float]]] (5 × 5 × 10)", "fn", "c_config", "F(v)",
+         values = lambda T: {"v": {f"s{i}": {f"o{j}": [float(k) for k in range(10)] for j in range(5)} for i in range(5)}},
+         probes = ("dict_value", "list_last")),
+    Case(S_COMPLEX, "list[tuple[int, str, float]] × 100", "fn", "c_tuples", "F(v)",
+         values = lambda T: {"v": [(i, str(i), i / 2) for i in range(100)]}, probes = ("tuple_item", "list_last")),
+    Case(S_COMPLEX, "union of containers · list[int] | dict[str, int] | None (a dict of 20)", "fn", "c_union_containers", "F(v, ('a', 'b'))",
+         values = lambda T: {"v": {str(i): i for i in range(20)}}, probes = ("dict_value",)),
+    Case(S_COMPLEX, "API signature · 8 params, unions, Literal, kw-only, 4 given", "fn", "c_signature",
+         "F(7, 'Ana', 'ana@example.com', role='admin', tags=['x', 'y'])", probes = ("optional", "literal")),
+    Case(S_COMPLEX, "API signature · all 8 given by keyword", "fn", "c_signature",
+         "F(user_id=7, name='Ana', email=None, role='guest', tags=None, score=1.5, active=False, limit=10)", probes = ("optional", "literal")),
+    Case(S_COMPLEX, "construct Record (10 fields, 3 given)", "class", "", "Record(id=1, name='a', tags=['x'])", probes = ("construct",)),
+    Case(S_COMPLEX, "construct Record (10 fields, all given)", "class", "",
+         "Record(id=1, name='a', email='e', score=2.0, active=False, tags=['x', 'y'], limit=3, ratio=0.5, kind='admin', parent=4)",
+         probes = ("construct",)),
+    Case(S_COMPLEX, "construct Order with 20 items", "class", "",
+         "Order(id=1, customer=Customer(name='a', email='b'), items=[Item(sku='x', qty=i) for i in range(20)])", probes = ("construct", "nested")),
+
     Case(S_ERR, "1 wrong arg of 2", "fn", "f_2", "F(1, 2)", expect_error = True),
     Case(S_ERR, "3 wrong args of 12", "fn", "f_12", "F(1, 'x', 'bad', 1, 2, 1.0, 'bad', 'x', 1.0, 1, 'x', 1.0)", expect_error = True),
     Case(S_ERR, "missing argument", "fn", "f_2", "F(1)", expect_error = True),
@@ -659,6 +721,10 @@ CASES: list[Case] = [
     Case(S_ERR, "dataclass assignment wrong type", "class", "", "obj.x = 'abc'", setup = "obj = Point(x=1, y=2.0)",
          expect_error = True),
     Case(S_ERR, "value check fails (int > 0 ← -5)", "fn", "v_positive", "F(-5)", expect_error = True),
+    Case(S_ERR, "bad qty deep in 20 nested payloads (last item of the last)", "fn", "c_payloads", "F(v)",
+         values = lambda T: {"v": [_payload(i) for i in range(19)] + [_payload(19) | {"items": _payload(19)["items"][:4] + [{"sku": "z", "qty": "many", "price": 1.0, "tags": []}]}]},
+         expect_error = True),
+    Case(S_ERR, "API signature · bad Literal and bad list item", "fn", "c_signature", "F(7, 'Ana', role='root', tags=['x', 3])", expect_error = True),
     Case(S_ERR, "invalid email", "fn", "v_email", "F('nope')", expect_error = True),
 
     Case(S_OWN, "validate_function(fn, args) · repeated", "own", "", "E.validate_function(fn, (1, 'x'))", setup = "fn = T.f_2"),
@@ -1676,7 +1742,7 @@ def main() -> None:
         ok = lambda key, r: r.status == "ok" and not r.dagger
         #* The scaling rows are left out: they are one shape (all int, positional) seven times over,
         #* and "1 param" / "2 params" are already in. The table above has them.
-        hot = (S_CALLS, S_COLL, S_CLASS, S_VALID)
+        hot = (S_CALLS, S_COLL, S_CLASS, S_VALID, S_COMPLEX)
         won = [fastest(res) for section in hot for res in timings.get(section, {}).values()]
         wins = lambda keys: sum(bool(winners & keys) for winners in won)
 
