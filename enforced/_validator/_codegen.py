@@ -47,7 +47,7 @@ class _WrapperWriter:
         "lines",
         "checker", "namespace", "setattr_globals",
         "return_test", "return_failed", "await_prefix",
-        "to_fallback", "by_instance", "self_tested"
+        "to_fallback", "by_instance", "self_tested", "direct_defaults"
         )
 
     def __init__(
@@ -62,6 +62,7 @@ class _WrapperWriter:
         to_fallback: str,
         by_instance: bool,
         self_tested: list[str],
+        direct_defaults: dict[int, Any] | None = None,
         ) -> None:
         """
         Args:
@@ -79,6 +80,9 @@ class _WrapperWriter:
             to_fallback (str): The statement that hands the whole call to the general path.
             by_instance (bool): The `Self` tests are written against `_pv_call_class` (see `generate_wrapper`).
             self_tested (list[str]): The parameters (and `"return"`) whose annotation uses `Self`.
+            direct_defaults (dict[int, Any] | None): Where the function is called with every argument
+                written out (see `_direct_defaults`): the default of each positional parameter that has
+                one, by index. None: the call is passed on as it came, `*_pv_args, **_pv_kwargs`.
         """
         self.lines = lines
         self.checker = checker
@@ -90,6 +94,7 @@ class _WrapperWriter:
         self.to_fallback = to_fallback
         self.by_instance = by_instance
         self.self_tested = self_tested
+        self.direct_defaults = direct_defaults
         return
 
     def __str__(self) -> str:
@@ -252,41 +257,86 @@ class _WrapperWriter:
             self.namespace["_pv_kwonly_defaults"] = kwonly_injected
             kwonly_default_args = ", **_pv_kwonly_defaults"
         n_positional = len(positional)
-        arity_test = f"_pv_n_args >= {n_positional}" if var_pos else f"_pv_n_args == {n_positional}"
-        self._append(f"{_INDENT_1}if not _pv_kwargs and {arity_test}:")
-        if n_positional:
-            unpacked_names = ", ".join(f"_pv_arg_{i}" for i in range(n_positional))
-            unpacked_from = "_pv_args" if not var_pos else f"_pv_args[:{n_positional}]"
-            self._append(f"{_INDENT_2}{unpacked_names}, = {unpacked_from}")
-
         converting = [positional_tests[i] is not None and p.name in self.checker.converters for i, p in enumerate(positional)]
-        if any(converting):
+        direct = self.direct_defaults
+
+        #* Trailing parameters with a default may be left out in this lane too (`f(1)` for `f(x, y = 3)`
+        #* took the general lane). With `direct` the default is passed in their place; otherwise the
+        #* call is passed on as it came (`*_pv_args`), and so only where nothing of them is converted
+        #* or injected.
+        n_required = n_positional
+        if not var_pos:
+            while n_required and positional[n_required - 1].default is not inspect.Parameter.empty and (
+                (n_required - 1) in direct if direct is not None
+                else not converting[n_required - 1] and positional[n_required - 1].name not in injected
+                ):
+                n_required -= 1
+        if var_pos:
+            arity_test = f"_pv_n_args >= {n_positional}"
+        elif n_required == n_positional:
+            arity_test = f"_pv_n_args == {n_positional}"
+        else:
+            arity_test = f"{n_required} <= _pv_n_args <= {n_positional}" if n_required else f"_pv_n_args <= {n_positional}"
+        self._append(f"{_INDENT_1}if not _pv_kwargs and {arity_test}:")
+        if n_required:
+            unpacked_names = ", ".join(f"_pv_arg_{i}" for i in range(n_required))
+            unpacked_from = "_pv_args" if not var_pos and n_required == n_positional else f"_pv_args[:{n_required}]"
+            if n_required < n_positional:
+                #* Indexing takes no new tuple, as a slice does.
+                for i in range(n_required):
+                    self._append(f"{_INDENT_2}_pv_arg_{i} = _pv_args[{i}]")
+            else:
+                self._append(f"{_INDENT_2}{unpacked_names}, = {unpacked_from}")
+
+        #* With `direct` every converted value is in its local, and the call is made of the locals.
+        tracks_conversion = direct is None and any(converting)
+        if tracks_conversion:
             self._append(f"{_INDENT_2}_pv_any_converted = False")
         for i, (p, test) in enumerate(zip(positional, positional_tests)):
             #* What was converted before this one: its local, the rest as given.
             converted_so_far = (f"({''.join(f'_pv_arg_{k}, ' for k in range(i))}*_pv_args[{i}:])", "_pv_kwargs") if any(converting[:i]) else ("_pv_args", "_pv_kwargs")
+            indent = _INDENT_2
+            if i >= n_required:
+                self._append(f"{_INDENT_2}if _pv_n_args > {i}:")
+                self._append(f"{_INDENT_3}_pv_arg_{i} = _pv_args[{i}]")
+                indent = _INDENT_3
             self._emit_value_check(
-                indent = _INDENT_2,
+                indent = indent,
                 test = test,
                 variable = f"_pv_arg_{i}",
                 name = p.name,
                 suffix = str(i),
-                on_converted = "_pv_any_converted = True",
+                on_converted = "_pv_any_converted = True" if tracks_conversion else "pass",
                 handed_on = converted_so_far,
                 )
+            if i >= n_required and direct is not None:
+                self.namespace[f"_pv_own_default_{i}"] = direct[i]
+                self._append(f"{_INDENT_2}else: _pv_arg_{i} = _pv_own_default_{i}")
 
         if var_pos and var_pos_test:
             self._append(f"{_INDENT_2}for _pv_extra in _pv_args[{n_positional}:]:")
             self._emit_check(_INDENT_3, var_pos_test)
         self._emit_check(_INDENT_2, var_pos_tuple_test)
 
-        if any(converting):
-            extra_positional = f", *_pv_args[{n_positional}:]" if var_pos else ""
+        locals_passed = "".join(f"_pv_arg_{i}, " for i in range(n_positional))
+        if direct is not None:
+            #* A call with its arguments written out is specialised by the interpreter; `f(*args)` is not.
+            self._emit_call(
+                indent = _INDENT_2,
+                call = f"_pv_function({locals_passed.rstrip(', ')})",
+                args = f"({locals_passed})" if n_positional else "_pv_NO_ARGS",
+                kwargs = None,
+                )
+            return
+        if tracks_conversion:
+            #* Only the required parameters can have been converted; what follows them is passed as given.
+            rest = var_pos is not None or n_required < n_positional
+            extra_positional = f", *_pv_args[{n_required}:]" if rest else ""
             self._append(f"{_INDENT_2}if _pv_any_converted:")
-            passed = "".join(f"_pv_arg_{i}, " for i in range(n_positional)) + (f"*_pv_args[{n_positional}:]" if var_pos else "")
+            passed = "".join(f"_pv_arg_{i}, " for i in range(n_required)) + (f"*_pv_args[{n_required}:]" if rest else "")
             self._emit_call(
                 indent = _INDENT_3,
-                call = f"_pv_function({', '.join(f'_pv_arg_{i}' for i in range(n_positional))}{extra_positional}{kwonly_default_args})",
+                call = f"_pv_function({', '.join(f'_pv_arg_{i}' for i in range(n_required))}{extra_positional}{kwonly_default_args})",
                 args = f"({passed})" if n_positional else "_pv_args",
                 kwargs = None,
                 )
@@ -368,6 +418,9 @@ class _WrapperWriter:
             if p.kind is Parameter.POSITIONAL_ONLY:
                 if required or p.name in injected:            # a default to pass by position: left to the fallback
                     self._append(f"{_INDENT_1}else: {to_fallback}")
+                elif self.direct_defaults is not None:
+                    namespace[f"_pv_own_default_{i}"] = self.direct_defaults[i]
+                    self._append(f"{_INDENT_1}else: _pv_arg_{i} = _pv_own_default_{i}")
                 continue
             self._append(f"{_INDENT_1}else:")
             self._append(f"{_INDENT_2}_pv_arg_{i} = _pv_kwargs.get(_pv_param_name_{i}, _pv_MISSING)")
@@ -375,8 +428,13 @@ class _WrapperWriter:
             if p.name in injected:
                 namespace[f"_pv_default_{i}"] = injected[p.name]
                 self._append(f"{_INDENT_3}{store_converted_kwarg(f'_pv_param_name_{i}', f'_pv_default_{i}')}")
+            elif required:
+                self._append(f"{_INDENT_3}{to_fallback}")
+            elif self.direct_defaults is not None:
+                namespace[f"_pv_own_default_{i}"] = self.direct_defaults[i]
+                self._append(f"{_INDENT_3}_pv_arg_{i} = _pv_own_default_{i}")
             else:
-                self._append(f"{_INDENT_3}{to_fallback}" if required else f"{_INDENT_3}pass")
+                self._append(f"{_INDENT_3}pass")
             self._append(f"{_INDENT_2}else:")
             self._append(f"{_INDENT_3}_pv_kwargs_used += 1")
             self._emit_value_check(
@@ -423,6 +481,11 @@ class _WrapperWriter:
             self._emit_check(_INDENT_4, var_kw_test)
         else:
             self._append(f"{_INDENT_2}pass")
+        if self.direct_defaults is not None:
+            #* Every parameter is in its local, converted or a default: the call is written out.
+            locals_passed = ", ".join(f"_pv_arg_{i}" for i in range(n_positional))
+            self._emit_call(indent = _INDENT_1, call = f"_pv_function({locals_passed})", args = f"({locals_passed}{',' if n_positional == 1 else ''})", kwargs = None)
+            return
         if may_convert:
             self._append(f"{_INDENT_1}if _pv_converted_args is not None or _pv_converted_kwargs is not None:")
             self._emit_call(
@@ -546,6 +609,7 @@ def generate_wrapper(
         to_fallback = to_fallback,
         by_instance = by_instance,
         self_tested = self_tested,
+        direct_defaults = _direct_defaults(checker, positional, params, setattr_globals),
         )
     writer.emit_self_class_setup(by_class)
     if not any(p.default is Parameter.empty for p in kw_only):    # a required keyword-only parameter: no fast lane
@@ -570,6 +634,50 @@ def generate_wrapper(
         )
 
     return _generate_codetype_from_source(src = str(writer), kind = kind)
+
+
+def _direct_defaults(
+    checker: "PreparedChecker",
+    positional: "list[inspect.Parameter]",
+    params: "list[inspect.Parameter]",
+    setattr_globals: dict[str, Any] | None,
+    ) -> dict[int, Any] | None:
+    """
+    Whether the wrapper may call the function with its arguments written out, `_pv_function(_pv_arg_0,
+    _pv_arg_1)`, where it passed the call on as it came (`*_pv_args, **_pv_kwargs`): for a call with
+    keywords that skips building a dictionary and `CALL_FUNCTION_EX`, and the interpreter specialises
+    such a call. That is the same call only for a plain function whose own parameters are those of the
+    signature, all positional (a `functools.wraps` wrapper may read its keywords): a parameter left out
+    is passed its default, the one the function holds now (`checker.call` is the function that is
+    called, a copy with converted defaults where there is one).
+
+    Returns:
+        dict[int, Any] | None: The default of each positional parameter that has one, by index; None
+        where the call is to be passed on as it came.
+    """
+    #*  For speed: a call written out costs about 10 ns less than `f(*args)`, 60 less than `f(**kwargs)`.
+    fn = checker.call
+    if setattr_globals is not None or type(fn) is not FunctionType or len(positional) != len(params):
+        return None
+    code = fn.__code__
+    if code.co_flags & (inspect.CO_VARARGS | inspect.CO_VARKEYWORDS) or code.co_kwonlyargcount:
+        return None
+    if code.co_varnames[:code.co_argcount] != tuple(p.name for p in positional):
+        return None
+    if code.co_posonlyargcount != sum(p.kind is inspect.Parameter.POSITIONAL_ONLY for p in positional):
+        return None
+    injected = checker.inject or {}
+    defaults = fn.__defaults__ or ()
+    first = len(positional) - len(defaults)
+    own: dict[int, Any] = {}
+    for i, p in enumerate(positional):
+        if p.name in injected:
+            return None
+        if i >= first:
+            own[i] = defaults[i - first]
+        elif p.default is not inspect.Parameter.empty:
+            return None                 # a default the signature has and the function hasn't
+    return own
 
 
 def _self_testing(checker: "PreparedChecker", check_return: bool) -> tuple[list[str], bool, bool]:
