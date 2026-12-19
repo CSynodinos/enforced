@@ -4,6 +4,24 @@ All notable changes to enforced. The format follows [Keep a Changelog](https://k
 the project uses [semantic versioning](https://semver.org/) (before 1.0, a minor or patch release may still change
 the API; such changes are listed under **Changed** and marked **breaking**).
 
+## [0.5.1] - 2026-12-19
+
+### Changed
+
+- **Faster.** No outcome or message changed (the differential fuzz against 0.5.0 is clean); the figures are CPython 3.14.
+  - Calls that leave out a default or pass keywords: the generated wrapper hands the arguments on one by one where it
+    can, and a call that leaves out trailing defaults stays in the fast lane (`f(1)` for `f(x, y=3)`: 125 -> 84 ns).
+    Dataclass construction gains the same way (`Point(1, 2.0)`: 318 -> 229 ns).
+  - The first call of a function: the checks compiled for an annotation are shared by every function that uses one of
+    the same shape (decorated and called once, 5 parameters: 64 -> 37 µs; 12 parameters in a fresh process: 218 -> 62 µs).
+  - Errors as data: `e.errors()` and `e.json()` 10-20% faster, `str(e)` about 5%.
+  - `deep=True` on nested data: a wrong item deep in a list of `TypedDict` rows is found from the row the check stopped
+    at, not by going over every good row again (20 nested payloads with one bad item: 124 -> 43 µs; valid: 33 -> 26 µs).
+- **The README is short**, as kremy's is: each topic in full is a page of the
+  [documentation site](https://csynodinos.github.io/enforced/), and the examples of every page are run by the tests.
+- **The benchmark has a "Complex workloads" section**: nested payloads, nested containers, an 8-parameter API signature,
+  a 10-field record, and two wrong calls of those.
+
 ## [0.5.0] - 2026-12-19
 
 ### Added
@@ -299,6 +317,7 @@ No change to what a call does or returns.
 The releases up to 0.1.3 have no changelog entries: see the
 [tags](https://github.com/CSynodinos/enforced/tags) for their code.
 
+[0.5.1]: https://github.com/CSynodinos/enforced/compare/v0.5.0...v0.5.1
 [0.5.0]: https://github.com/CSynodinos/enforced/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/CSynodinos/enforced/compare/v0.3.2...v0.4.0
 [0.3.2]: https://github.com/CSynodinos/enforced/compare/v0.3.1...v0.3.2

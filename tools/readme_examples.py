@@ -33,6 +33,10 @@ from typing import Any
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 README = ROOT / "README.md"
+#* The README, then the site's pages in the order of mkdocs.yml's nav: each page's examples run as the README's do.
+PAGES = [README, *(ROOT / "docs" / f"{name}.md" for name in (
+    "classes", "values", "conversion", "errors", "dispatch", "utilities", "options", "performance", "limitations",
+    ))]
 IMAGES = ROOT / "assets" / "readme"
 
 
@@ -44,9 +48,10 @@ class Block:
     line: int                                   # where the code starts in the README
     render: str | None = None                   # the image's name, from <!-- render: NAME -->
     run: bool = True
+    page: str = "README"                        # how a failure names where the block is
 
 
-def blocks(text: str) -> list[Block]:
+def blocks(text: str, page: str = "README") -> list[Block]:
     found: list[Block] = []
     lines = text.splitlines()
     i = 0
@@ -62,7 +67,7 @@ def blocks(text: str) -> list[Block]:
             j = start
             while lines[j].strip() != "```":
                 j += 1
-            found.append(Block("\n".join(lines[start:j]), start + 1, **pending))
+            found.append(Block("\n".join(lines[start:j]), start + 1, page = page, **pending))
             pending = {}
             i = j
         elif line and not line.startswith("<!--"):
@@ -107,7 +112,7 @@ def run_block(block: Block, colours: bool = False) -> Outcome:
     tree = ast.parse(block.source)
     comments = _comments(block.source)
     #* A module of its own, in sys.modules while it runs: dataclasses and pickle look a class's module up.
-    module = types.ModuleType(f"readme_block_{block.line}")
+    module = types.ModuleType(f"readme_block_{re.sub(r'\W', '_', block.page)}_{block.line}")
     sys.modules[module.__name__] = module
     namespace: dict[str, Any] = module.__dict__
     chosen = tool._CHOSEN if tool is not None else None
@@ -119,7 +124,7 @@ def run_block(block: Block, colours: bool = False) -> Outcome:
         for node in tree.body:
             first_line = min([node.lineno, *(d.lineno for d in getattr(node, "decorator_list", ()))])
             said = next((comments[n] for n in range(first_line, (node.end_lineno or node.lineno) + 1) if n in comments), "")
-            where = f"README line {block.line + node.lineno - 1}"
+            where = f"{block.page} line {block.line + node.lineno - 1}"
             #* A message shows a lambda check by its source (`n < 0`), read through linecache: as in a real file.
             linecache.cache[where] = (1, None, source_lines, where)  # type: ignore[assignment]
             wheres.append(where)
@@ -169,7 +174,7 @@ def run_block(block: Block, colours: bool = False) -> Outcome:
         for where in wheres:
             linecache.cache.pop(where, None)
     if block.render and outcome.shown is None:
-        outcome.failures.append(f"README line {block.line}: <!-- render: {block.render} --> but no statement is 'shown below'")
+        outcome.failures.append(f"{block.page} line {block.line}: <!-- render: {block.render} --> but no statement is 'shown below'")
     return outcome
 
 
@@ -260,10 +265,20 @@ def svg(text: str, theme: str) -> str:
 
 # ── the images ───────────────────────────────────────────────────────────────
 
-def images(readme: pathlib.Path = README) -> dict[pathlib.Path, str]:
-    """Every image the README asks for: path -> SVG text."""
+def page_name(page: pathlib.Path) -> str:
+    """How a failure names a page: ``README``, or its path from the project (``docs/values.md``)."""
+    return "README" if page == README else str(page.relative_to(ROOT))
+
+
+def all_blocks(pages: list[pathlib.Path] = PAGES) -> list[Block]:
+    """The blocks of every page, in order."""
+    return [block for page in pages for block in blocks(page.read_text(encoding = "utf-8"), page_name(page))]
+
+
+def images(pages: list[pathlib.Path] = PAGES) -> dict[pathlib.Path, str]:
+    """Every image the README and the pages ask for: path -> SVG text."""
     made: dict[pathlib.Path, str] = {}
-    for block in blocks(readme.read_text(encoding = "utf-8")):
+    for block in all_blocks(pages):
         if not block.render or not block.run:
             continue
         outcome = run_block(block, colours = True)
