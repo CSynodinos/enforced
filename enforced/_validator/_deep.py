@@ -44,7 +44,8 @@ from typing import (
     Unpack, get_args, get_origin, get_type_hints, is_typeddict,
     )
 from .._compat import ReadOnly, UNION_TYPES, union_of
-from itertools import chain, compress, repeat
+from itertools import chain, compress, islice, repeat
+from threading import get_ident
 from operator import eq, is_
 import collections
 import collections.abc as abc
@@ -97,7 +98,22 @@ def _expr(node: "Node", var: str, ns: dict[str, Any]) -> str:
         if kind == "in":
             return f"type({var}) in {name}"
         return f"{name}({var})"                         # "pred"
+    inline = getattr(node, "inline", None)
+    if inline is not None and ns.get("_depth", 0) < _INLINE_DEPTH:
+        #* A TypedDict or a list inside another node: its test written out in this one, not a call
+        #* per value (a row's address, the tags of each of its items). The value is named once.
+        temp = f"_t{len(ns)}"
+        ns[temp] = None                                 # reserves the name (the local shadows it)
+        ns["_depth"] = ns.get("_depth", 0) + 1
+        try:
+            return f"({inline(f'({temp} := {var})', temp, ns)})"
+        finally:
+            ns["_depth"] -= 1
     return f"{_bind(ns, node.check)}({var})"            # a Proxy's bound check follows its target at call time
+
+
+#* How deep tests are written into one another (each level is one more name in the function).
+_INLINE_DEPTH = 3
 
 
 def _function(parts: list[str], ns: dict[str, Any]) -> Callable[[Any], bool]:
@@ -375,10 +391,11 @@ def _batch_expr(batch: Callable[[Any], bool] | None, var: str, ns: dict[str, Any
         parts = [_batch_expr(one_pass, var, ns) for one_pass in passes]
         return f"({' and '.join(p for p in parts if p != 'True') or 'True'})"
     if (known := getattr(batch, "known", None)) is not None:
-        types = f"_t{len(ns)}"
-        return f"(({types} := set(map(type, {var}))) <= {_bind(ns, known)} or {_bind(ns, batch)}({var}, {types}))"
+        #* ``issuperset`` of the item types reads them without building a set (a third less for a short
+        #* list, the tags of a row); ``var`` is read again only when one is new (it is written out again).
+        return f"({_bind(ns, known)}.issuperset(map(type, {var})) or {_bind(ns, batch)}({var}))"
     if (allowed := getattr(batch, "allowed", None)) is not None:
-        return f"set(map(type, {var})) <= {_bind(ns, allowed)}"
+        return f"{_bind(ns, allowed)}.issuperset(map(type, {var}))"
     return f"{_bind(ns, batch)}({var})"
 
 
@@ -592,10 +609,50 @@ class Items(Node):
         #* A converted container is of the type it was (``_rebuild``), and holds valid items.
         self.sound = outer.sound and item.sound
         ns: dict[str, Any] = {}
-        self.check = _function([_expr(outer, "v", ns), _items_expr(item, "v", ns)], ns)  # type: ignore[assignment, method-assign]
+        self.check = _function(self._parts("v", "v", ns), ns)  # type: ignore[assignment, method-assign]
+        if type(item) is TypedDictNode:
+            self.check = self._noting_check(ns)                     # type: ignore[assignment, method-assign]
         if self.can_convert and isinstance(item, Leaf) and not (item.conv is not None and item.spec[0] in ("isinstance", "is")
                                                                  and item.spec[1] in _TOWER):
             self.convert = self._converter()                        # type: ignore[method-assign, assignment]
+
+    def _parts(self, first: str, var: str, ns: dict[str, Any]) -> list[str]:
+        """The test's parts: ``first`` is how the value is read the first time, ``var`` every time after."""
+        return [_expr(self.outer, first, ns), _items_expr(self.item, var, ns)]
+
+    #* Where this node's own test last stopped: (thread, id of the items, index of the row that failed).
+    #* Rows (TypedDicts) only: a row's test costs far more than the loop, and a wrong call of a list of
+    #* rows went over every good row three times (the test, the conversion, the errors). ``fix`` starts
+    #* at the row noted, for the same items on the same thread: the rows before it have just passed.
+    _at: "tuple[int, int, int] | None" = None
+
+    def _noting_check(self, ns: dict[str, Any]) -> Callable[[Any], bool]:
+        ns["_item_check"], ns["_node"], ns["_ident"] = self.item.check, self, get_ident
+        outer = _expr(self.outer, "v", ns)
+        lines = [
+            "def check(v):",
+            f"    if not ({outer}): return False",
+            "    i = 0",
+            "    for x in v:",
+            "        if not _item_check(x):",
+            "            _node._at = (_ident(), id(v), i)",
+            "            return False",
+            "        i += 1",
+            "    return True",
+            ]
+        exec(compile("\n".join(lines), "<enforced deep check>", "exec"), ns)
+        return ns["check"]                                          # type: ignore[no-any-return]
+
+    def _passed(self, v: Any) -> int:
+        """How many rows of ``v`` have just passed this node's test on this thread (0 when unknown)."""
+        at = self._at
+        if at is not None and at[1] == id(v) and at[0] == get_ident():
+            self._at = None
+            return at[2]
+        return 0
+
+    def inline(self, first: str, var: str, ns: dict[str, Any]) -> str:
+        return " and ".join(p for p in self._parts(first, var, ns) if p != "True") or "True"
 
     def _converter(self) -> Callable[[Any], Any]:
         """
@@ -653,6 +710,32 @@ class Items(Node):
                 return FAILED
         if self.items_ok(v):
             return v
+        out = _fix_all(self.item, v)
+        return FAILED if out is None else _rebuild(v, out)
+
+    def fix(self, v: Any) -> Any:
+        """
+        ``convert`` for a value that has just failed ``check``: without the test of every item first, which
+        that failure has just made (for a list of rows, a whole second pass before the one that converts).
+        """
+        if "convert" in self.__dict__:                          # written out (_converter): items tested inline
+            return self.convert(v)
+        if not self.outer.check(v):
+            v = self.outer.convert(v)
+            if v is FAILED:
+                return FAILED
+            passed = 0
+        else:
+            passed = self._passed(v)
+        if passed:
+            rest = islice(v, passed, None)
+            out = _fix_all(self.item, rest)
+            if out is None:
+                stop = self.item._stop
+                if stop is not None and stop[0] == id(rest):
+                    self.item._stop = (id(v), passed + stop[1])         # by its place in ``v``, for ``errors``
+                return FAILED
+            return _rebuild(v, list(islice(v, passed)) + out)
         out = _fix_all(self.item, v)
         return FAILED if out is None else _rebuild(v, out)
 
@@ -923,17 +1006,27 @@ class TypedDictNode(Node):
         #* A converted TypedDict is a copy of the same type, with its keys, and valid values.
         self.sound = outer.sound and all(n.sound for n in fields.values())
         ns: dict[str, Any] = {}
-        parts = [_expr(outer, "v", ns)]
-        if required:
-            parts.append(f"{_bind(ns, required)} <= v.keys()")
-        for k, node in fields.items():
-            name = _bind(ns, k)
-            expr = _expr(node, f"v[{name}]", ns)
-            if expr != "True":
-                parts.append(expr if k in required else f"({name} not in v or {expr})")
-        self.check = _function(parts, ns)                           # type: ignore[assignment, method-assign]
+        self.check = _function(self._parts("v", "v", ns), ns)       # type: ignore[assignment, method-assign]
         if self.can_convert:
             self.convert = self._converter()                        # type: ignore[method-assign, assignment]
+
+    def _parts(self, first: str, var: str, ns: dict[str, Any]) -> list[str]:
+        """The test's parts: ``first`` is how the value is read the first time, ``var`` every time after."""
+        parts = [_expr(self.outer, first, ns)]
+        if 0 < len(self.required) <= 8:
+            #* One ``in`` per key: 33 ns for four, against 55 for the subset test of the keys.
+            parts += [f"{_bind(ns, k)} in {var}" for k in self.fields if k in self.required]
+        elif self.required:
+            parts.append(f"{_bind(ns, self.required)} <= {var}.keys()")
+        for k, node in self.fields.items():
+            name = _bind(ns, k)
+            expr = _expr(node, f"{var}[{name}]", ns)
+            if expr != "True":
+                parts.append(expr if k in self.required else f"({name} not in {var} or {expr})")
+        return parts
+
+    def inline(self, first: str, var: str, ns: dict[str, Any]) -> str:
+        return " and ".join(p for p in self._parts(first, var, ns) if p != "True") or "True"
 
     def _converter(self) -> Callable[[Any], Any]:
         """

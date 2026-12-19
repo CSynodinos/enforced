@@ -490,7 +490,8 @@ def deep_converter(node: "_deep.Node") -> Callable[[Any], Any] | None:
     """``value -> converted | FAILED`` for a deep node; the result always passes ``node.check``."""
     if not node.can_convert:
         return None
-    convert, check = node.convert, node.check
+    #* ``fix``: a converter is only ever handed a value that has just failed the node's test.
+    convert, check = node.fix, node.check
     if node.sound:
         #* What it returns passes ``check`` by construction (see ``Node.sound``): not tested again.
         #* (10 µs of the 90 that converting the 50 rows of an import took.)
