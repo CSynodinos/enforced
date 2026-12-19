@@ -211,7 +211,7 @@ def render_error(problems: "list[Problem]", context: str) -> str:
             problem = problems[0]
             lines = problem._text if type(problem) is PROBLEM else str(problem)
             if lines is None:
-                render = problem._render
+                render: Any = problem._render
                 lines = problem._text = str(render[0](problem, *render[1:]) if type(render) is tuple else render())
         else:
             texts: list[str] = []
