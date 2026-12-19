@@ -4,6 +4,22 @@ All notable changes to enforced. The format follows [Keep a Changelog](https://k
 the project uses [semantic versioning](https://semver.org/) (before 1.0, a minor or patch release may still change
 the API; such changes are listed under **Changed** and marked **breaking**).
 
+## [0.5.0] - 2026-12-19
+
+### Added
+
+- **`PositiveNumber`, `NegativeNumber`, `NonNegativeNumber`** in `enforced.data_types` (for daemonlib's timeouts and
+  grace periods): a finite number of that sign. They are `Number` with a sign check after it, so `inf`, `-inf` and `nan`
+  are refused by the finite check first (`failed check isfinite`), and the wrong sign by its own (`failed check x >= 0`).
+  An int becomes a float, as for `Number`. The `*Float` types still take an infinity, as before.
+
+### Changed
+
+- **The soak test measures a leak by allocated blocks, not resident memory.** The first weekly run failed on resident
+  memory (182 -> 236 MB in 45 minutes on 3.14 with the GIL) while objects, classes and `sys.getallocatedblocks()` were
+  flat: the allocator keeping arenas, not a leak (tracemalloc agrees). `blocks` is now the check for what the collector
+  doesn't track; resident memory fails only if it doubles.
+
 ## [0.4.0] - 2026-12-12
 
 ### Added
@@ -283,6 +299,7 @@ No change to what a call does or returns.
 The releases up to 0.1.3 have no changelog entries: see the
 [tags](https://github.com/CSynodinos/enforced/tags) for their code.
 
+[0.5.0]: https://github.com/CSynodinos/enforced/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/CSynodinos/enforced/compare/v0.3.2...v0.4.0
 [0.3.2]: https://github.com/CSynodinos/enforced/compare/v0.3.1...v0.3.2
 [0.3.1]: https://github.com/CSynodinos/enforced/compare/v0.2.3...v0.3.1

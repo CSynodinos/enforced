@@ -91,6 +91,8 @@ from enforced.data_types import (
     Url,
     IpAddress,
     HostPort,
+    NonNegativeNumber,
+    PositiveNumber,
     )
 import enforced._environment as _environment
 
@@ -2511,6 +2513,16 @@ expect_message("HostPort: no port", ("must have a port (host:port)",), dt_connec
 expect_message("HostPort: an IPv6 host without brackets", ("must be written in brackets",), dt_connect, "::1", "::1:80")
 expect_value("str() and f-strings of a Port show the number; repr the model", ("80", "on 80", "Port(80)"),
              lambda: (str(Port(80)), f"on {Port(80)}", repr(Port(80))))
+
+#* 0.5.0: finite numbers with a sign (for daemonlib's timeout and grace): finite first, the sign second.
+@validate
+def dt_wait(timeout: NonNegativeNumber, step: PositiveNumber = 1) -> tuple:
+    return timeout, step
+
+expect_value("NonNegativeNumber, PositiveNumber: an int is a float", (0.0, 2.0), dt_wait, 0, 2)
+expect_message("NonNegativeNumber: a negative one", ("failed check x >= 0",), dt_wait, -1)
+expect_message("NonNegativeNumber: inf is refused by the finite check, not taken", ("failed check isfinite",), dt_wait, float("inf"))
+expect_message("PositiveNumber: 0 is no positive number", ("failed check x > 0",), dt_wait, 1, 0)
 
 
 section("phase 6 · the Enforced base class")
