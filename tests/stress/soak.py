@@ -3,14 +3,15 @@ Soak: the thread groups of ``threads.py`` (B1-B6), round after round, for minute
 (0.4.0, PLAN_0.4.0.md section 3). What a run of seconds can't show: a leak, a cache that outgrows its limit, a
 rare race. More threads than cores by default; every round has seeds of its own, so classes and shapes are new.
 
-After each round the collector runs three times and a sample is taken: live objects, live classes, the size of
-every bounded cache (each must stay at its limit or below) and (on Linux) the process's resident memory. The three
+After each round the collector runs three times and a sample is taken: live objects, live classes, the blocks
+Python's allocator holds (what the collector doesn't track: text, numbers, code), the size of every bounded cache (each must stay at its limit or below) and (on Linux) the process's resident memory. The three
 caches of annotations (``_DEEP_NODES``, ``_UNPACKED``, ``_SHOWN``) are emptied first: they keep an entry until it is
 evicted, also for a function that is gone (an annotation is keyed by its id, and a deep node keeps its annotation),
 so they climb for thousands of rounds before they level off, and would hide a leak, or be taken for one, until then.
 What they hold is bounded by their limits; ``code_cache.py`` and B6 fill them. Once the warm-up is over (the first
 quarter of the samples, two at least), the last third may not be above the first third by more than ``GROWTH``
-and a floor (a count that settles is fine; one that keeps climbing is a leak). Any failing check of a group
+and a floor (a count that settles is fine; one that keeps climbing is a leak). Resident memory only may not double:
+it follows the allocator's arenas, not what is alive (see ``FLOORS``). Any failing check of a group
 fails the run, as in ``threads.py``.
 
     PYTHON_GIL=0 python tests/stress/soak.py --minutes 30          # 3.14t; any build works
@@ -35,9 +36,15 @@ import threads
 from enforced._validator import _codegen, _container, _lifetime, _messages, _remembered, _self_routing, _specs
 
 #* How much the end of a run may be above its start: a share, and a floor for each measure (a small count
-#* moves by more than a share of it from one sample to the next, and so does memory, which the allocator keeps).
+#* moves by more than a share of it from one sample to the next).
+#* ``blocks`` (sys.getallocatedblocks: every block Python's allocator has handed out and not got back) is the
+#* leak signal for what the collector doesn't track: strings, numbers, bytes, code objects. Resident memory is not:
+#* the allocator keeps arenas a fragment of which is in use, and glibc keeps an arena per thread, so with 8 threads
+#* a round it climbed 135 -> 180 MB over 16 rounds here (and 182 -> 236 in a weekly run) with objects, classes and
+#* blocks flat (104,500 +- 40). It is checked against a doubling only: a leak that big shows in blocks long before.
 GROWTH = 0.10
-FLOORS = {"objects": 2_000, "classes": 50, "memory_mb": 32.0}
+FLOORS = {"objects": 2_000, "classes": 50, "blocks": 10_000}
+MEMORY_GROWTH, MEMORY_FLOOR = 1.0, 64.0
 
 
 def resident_mb() -> float | None:
@@ -80,6 +87,7 @@ def sample(rounds: int, started: float) -> dict[str, Any]:
         "rounds": rounds,
         "objects": len(objects) - 2 * (rounds - 1),     # not the soak's own: two dicts per sample kept before this one
         "classes": sum(isinstance(item, type) for item in objects),
+        "blocks": sys.getallocatedblocks(),
         "memory_mb": resident_mb(),
         "caches": sizes,
         }
@@ -92,13 +100,14 @@ def growth(report: Report, samples: list[dict[str, Any]]) -> None:
         report.note(f"{len(samples)} samples: too few to tell a leak (run longer, or with --min-rounds)")
         return
     third = max(1, len(settled) // 3)
-    for measure, floor in FLOORS.items():
+    measures = [(measure, GROWTH, floor) for measure, floor in FLOORS.items()] + [("memory_mb", MEMORY_GROWTH, MEMORY_FLOOR)]
+    for measure, share, floor in measures:
         values = [entry[measure] for entry in settled]
         if None in values:
             report.note(f"{measure}: not measured on this platform")
             continue
         first, last = statistics.median(values[:third]), statistics.median(values[-third:])
-        allowed = first * (1 + GROWTH) + floor
+        allowed = first * (1 + share) + floor
         report.check(last <= allowed, f"soak: {measure} settles", f"from {first:,.1f} to {last:,.1f} (at most {allowed:,.1f})")
 
 
@@ -142,7 +151,7 @@ def main(
             memory = "-" if entry["memory_mb"] is None else f"{entry['memory_mb']:.0f} MB"
             caches = entry["caches"]
             print(f"  {entry['minute']:6.1f} min  round {rounds:4}  objects {entry['objects']:>9,}  classes "
-                  f"{entry['classes']:>6,}  deep nodes {caches['_DEEP_NODES']:>4}  code {caches['_CODE_CACHE']:>4}  "
+                  f"{entry['classes']:>6,}  blocks {entry['blocks']:>9,}  deep nodes {caches['_DEEP_NODES']:>4}  code {caches['_CODE_CACHE']:>4}  "
                   f"records {caches['RECORD_CACHE']:>3}  {memory}", flush = True)
     if samples:
         caches_bounded(report, samples)
