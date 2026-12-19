@@ -4119,3 +4119,36 @@ def test_shared_names_are_those_of_the_generated_code():
         assert key in Job.__init__.__globals__["_pv_setattr_globals"]
     setattr_code = Job.__setattr__.__code__
     assert {_shared_names.INIT_ARGS_CODE_KEY, _shared_names.INIT_KWARGS_CODE_KEY} <= set(setattr_code.co_names)
+
+
+def test_the_shallow_caches_keep_no_class_alive():
+    #* ``_specs.compiled`` and ``_checker._only_type`` keep what an annotation compiles to, by its shape
+    #* (``int | None`` of one function and the next) or by identity: a class made at run time goes all the same.
+    import gc
+    import weakref
+    refs = []
+    for i in range(40):
+        made = type(f"Made{i}", (), {})
+
+        def f(a: made, b: made | None = None, c: list[made] | int = 1, d: int | str = 2, e: float = 0) -> made:
+            return a
+
+        g = validate(f, check_return = True)
+        value = made()
+        assert g(value) is value and g(value, None, [value], "x") is value
+        refs.append(weakref.ref(made))
+    del made, f, g, value
+    for _ in range(3):
+        gc.collect()
+    assert sum(r() is not None for r in refs) == 0
+
+
+def test_annotations_written_the_same_way_compile_alike():
+    #* Two ``int | str`` objects share their compiled checks; ``float | int`` (another order) doesn't.
+    def f(x: int | str, y: float | int = 1) -> None: ...
+    def g(x: int | str, y: int | float = 1) -> None: ...
+    vf, vg = validate(f), validate(g)
+    assert _specs.compiled(f.__annotations__["x"], True, True, False) is not None
+    assert _specs.shape_of(f.__annotations__["x"]) == _specs.shape_of(g.__annotations__["x"])
+    assert _specs.shape_of(f.__annotations__["y"]) != _specs.shape_of(g.__annotations__["y"])
+    vf("a"), vg("a"), vf(1, 2), vg(1, 2.5)
