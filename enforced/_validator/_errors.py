@@ -5,6 +5,7 @@
 #* imports below are as ever.
 __lazy_modules__ = ["json", "pickle"]
 from .._colours import colours_on, decide, decision, formatter, release, strip_colours
+from . import _text
 from ._text import break_trace_colouring, made_dataclass, render_error, short_repr
 from ._lifetime import findable, frame_above
 from ._shared_names import BOOTSTRAP_CODE_KEY
@@ -102,7 +103,9 @@ class InvalidDataError(TypeError):
         return self._message
 
     def __str__(self) -> str:
-        return self.message
+        #* The message once it is made, without the property's frame (a message read again: a log line, a test).
+        message = self._message
+        return message if message is not None else self.message
 
     def errors(self, *, include_input: bool = True, include_context: bool = True) -> list[dict[str, Any]]:
         """
@@ -133,6 +136,11 @@ class InvalidDataError(TypeError):
 
     def json(self, *, include_input: bool = True, include_context: bool = True, indent: int | None = None) -> str:
         """``errors()`` as a JSON string: the body of a 422 response, say. The options are those of ``errors``."""
+        if indent is None:
+            #* One encoder, made once: ``json.dumps`` with options makes a ``JSONEncoder`` per call,
+            #* which cost more than the rest of a one-problem ``json()``. Encoding keeps no state.
+            encoder = _ENCODER or _make_encoder()
+            return encoder.encode(self.errors(include_input = include_input, include_context = include_context))
         return json.dumps(
             self.errors(include_input = include_input, include_context = include_context),
             indent = indent,
@@ -461,6 +469,16 @@ def _key_text(key: Any) -> str:
     return short_repr(key, 40)
 
 
+#* What ``InvalidDataError.json`` encodes with (no ``indent``): ``json.dumps``'s own encoder for its options.
+_ENCODER: Any = None
+
+
+def _make_encoder() -> Any:
+    global _ENCODER
+    _ENCODER = json.JSONEncoder(ensure_ascii = False, allow_nan = False, default = _last_resort)
+    return _ENCODER
+
+
 def _last_resort(value: Any) -> str:
     """What ``json.dumps`` writes for something that ``jsonable`` let through by mistake."""
     return short_repr(value, 80)
@@ -666,3 +684,6 @@ class Problem:
                 str(self),
                 )
             )
+
+
+_text.PROBLEM = Problem                                 # see render_error

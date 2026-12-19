@@ -872,10 +872,15 @@ def _render_type(problem: Problem, checker: PreparedChecker) -> str:
     fn, name, value = checker.fn, problem.parameter, problem.value
     on, owner = colours_on(), getattr(fn, OWNER_ATTR, None)
     cls = type(value)
+    heads = checker.heads
+    #* The template is looked for first: a class that can go is never a key, so a template found
+    #* is of one that can't, and ``can_go`` (a walk of the module for a class of the program) is
+    #* asked only where there is none yet. A lookup by a class doesn't keep it.
+    template = None if heads is None else heads.get(("template", name, cls, on, owner))
+    if template is not None:
+        return template[0] + short_repr(value) + template[1]
     if can_go(cls):
         return _type_head(problem, checker, on, owner) + type_tail(value)
-    heads = checker.heads
-    template = None if heads is None else heads.get(("template", name, cls, on, owner))
     if template is None:
         opening, closing = type_tail_parts(cls)
         template = (_type_head(problem, checker, on, owner) + opening, closing)
