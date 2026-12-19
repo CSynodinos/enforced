@@ -3,7 +3,7 @@ from ._container import TypeContainer
 from ._messages import as_field
 from ._problems import validation_error_factory, unresolved_error, value_problems
 from ._signatures import forget_signature, NOT_GIVEN, own_signature, signature_of
-from ._specs import compile_converter, deep_node, SLOW
+from ._specs import compile_converter, compiled, deep_node, SLOW
 from ._type_conversion import FAILED
 from typing import Any, Callable, TYPE_CHECKING
 from types import FunctionType
@@ -64,6 +64,11 @@ def check_defaults(
         if node is SLOW:
             raise unresolved_error(annotation, name)
         if node is None:
+            #* The annotation's compiled test answers as ``TypeContainer.check`` does (``compile_spec``),
+            #* and is kept: most defaults pass, and this is every function's first call.
+            spec, test, _ = compiled(annotation, allow_subclass, convert, coerce)
+            if spec is not SLOW and (test is None or test(default)):
+                continue
             if TypeContainer(fn, name, default, annotation).check(allow_subclass):
                 continue
         elif node.check(default):

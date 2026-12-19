@@ -1,5 +1,6 @@
 """From an annotation to a check: specs, predicates, converters, and the nodes of ``deep``."""
 from . import _deep
+from .._compat import UNION_TYPES
 from ._checks import CHECK_ERRORS, REFUSED
 from ._container import (
     constraints_pass, datetime_class, excludes_bool, excludes_datetime, is_abstract, matches_class, SelfType, TypeContainer, TypeUnion,
@@ -8,8 +9,8 @@ from ._errors import InvalidDataError
 from ._file_types import FileType
 from ._lifetime import CACHE_LOCK, can_go, held, holds, make_room, names_a_class, not_cached
 from ._type_conversion import build_converter, FAILED, hook_bug, is_model_class
-from typing import Any, Callable, get_args, get_origin, Unpack
-from types import GenericAlias
+from typing import Any, Callable, get_args, get_origin, List, Literal, Union, Unpack
+from types import GenericAlias, NoneType
 
 
 class _Slow:
@@ -281,8 +282,128 @@ def compile_converter(
             return None
         if node is not None:
             return deep_converter(node)
+    return compiled(expected, allow_subclass, convert, coerce)[2]
+
+
+#* (id(annotation), allow_subclass, convert, coerce) -> (the annotation, held as ``held`` does, spec,
+#* predicate, converter): what ``compiled`` worked out for a shallow annotation. The same annotation
+#* objects (``int``, ``str | None``, ``list[int]``) come back in function after function, and reading
+#* one costs a ``TypeContainer`` per spec and converter (most of a first call: 2026-12-19). Nothing
+#* here holds the annotation; an annotation that names a class that can go is never put in, as for
+#* ``_DEEP_NODES`` (a spec holds its classes, so the entry could never go by itself).
+_COMPILED: dict[tuple, tuple[Any, Any, Any, Any]] = {}
+_COMPILED_MAX = 4096
+
+
+def compiled(expected: Any, allow_subclass: bool, convert: bool, coerce: bool,
+             ) -> "tuple[tuple | _Slow, Callable[[Any], bool] | None, Callable[[Any], Any] | None]":
+    """
+    ``(spec, predicate, converter)`` of a shallow (``deep = False``) annotation: what ``compile_spec``,
+    ``predicate`` and ``compile_converter`` give, worked out once per annotation and options. The
+    spec is ``SLOW`` (and the rest None) where the annotation can't be read yet; that is not kept.
+    """
+    shape = shape_of(expected)
+    if shape is not None:
+        key: tuple = (shape, allow_subclass, convert, coerce)
+        entry = _COMPILED.get(key)
+        if entry is not None:
+            return entry[1], entry[2], entry[3]
+    else:
+        key = (id(expected), allow_subclass, convert, coerce)
+        entry = _COMPILED.get(key)
+        if entry is not None and holds(entry[0], expected):
+            return entry[1], entry[2], entry[3]
+    spec = compile_spec(expected, allow_subclass)
+    if spec is SLOW:
+        return SLOW, None, None
+    check = predicate(spec)     # type: ignore[arg-type]
+    converter = _converter_of(expected, allow_subclass, convert, coerce, check)
+    if shape is None and (id(expected) in not_cached or names_a_class(expected, can_go)):
+        return spec, check, converter
+    with CACHE_LOCK:
+        make_room(_COMPILED, _COMPILED_MAX)
+        _COMPILED[key] = (_BY_SHAPE if shape is not None else held(expected, _COMPILED, key), spec, check, converter)
+    return spec, check, converter
+
+
+def shape_of(annotation: Any) -> Any:
+    """A key for ``annotation`` that is the same for every annotation written the same way (``_shape``), or None."""
+    key = id(annotation)
+    if key in not_cached:
+        return None
+    entry = _SHAPES.get(key)
+    if entry is not None and holds(entry[0], annotation):
+        return entry[1]
+    shape = _shape(annotation, 0)
+    kept = held(annotation, _SHAPES, key)
+    #* Held as it is (it takes no weak reference) only where the shape says it names no class that can go.
+    if shape is not None or kept is not annotation:
+        with CACHE_LOCK:
+            make_room(_SHAPES, _COMPILED_MAX)
+            _SHAPES[key] = (kept, shape)
+    return shape
+
+
+#* id(annotation) -> (the annotation, held as ``held`` does, its shape): one annotation is asked for its
+#* shape several times while a function is prepared (its spec, its default, its plan entry).
+_SHAPES: dict[int, tuple[Any, Any]] = {}
+
+
+_BY_SHAPE = object()        # the first item of an entry kept by its shape: nothing to compare
+_SHAPE_ORIGINS = frozenset((GenericAlias, type(List[int]), type(Literal[1]), *UNION_TYPES))
+
+
+def _shape(annotation: Any, depth: int) -> Any:
+    """
+    A key for ``annotation`` that is equal for every annotation written the same way: the
+    ``int | None`` of one function and of the next are two objects, and compile to the same checks.
+    Classes (those that stay: ``can_go`` says no), unions, generic aliases and ``Literal`` values of
+    the built-in types, with the kind of each node and the order of its members (conversion follows
+    it). ``None`` for anything else (``Annotated``, an alias, a string, a ``TypeVar`` ...): those are
+    kept by identity.
+    """
+    if annotation is None:
+        return None if depth == 0 else NoneType
+    if isinstance(annotation, type):
+        return None if can_go(annotation) else annotation
+    kind = type(annotation)
+    if kind not in _SHAPE_ORIGINS or depth > 6 or getattr(annotation, "__unpacked__", False):
+        return None
+    origin = getattr(annotation, "__origin__", None)
+    args = getattr(annotation, "__args__", None)
+    if type(args) is not tuple:
+        return None
+    if origin is Literal:
+        values = []
+        for value in args:
+            if type(value) not in _LITERAL_KINDS:
+                return None
+            values.append((type(value), value))
+        return (kind, Literal, tuple(values))
+    if origin is not None and not isinstance(origin, type) and origin is not Union:
+        return None
+    parts = []
+    for arg in args:
+        if arg is Ellipsis:
+            parts.append(Ellipsis)
+            continue
+        part = _shape(arg, depth + 1)
+        if part is None:
+            return None
+        parts.append(part)
+    return (kind, origin, tuple(parts))
+
+
+_LITERAL_KINDS = frozenset({int, str, bytes, bool, NoneType})
+
+
+def _converter_of(expected: Any, allow_subclass: bool, convert: bool, coerce: bool,
+                  accept: "Callable[[Any], bool] | None") -> Callable[[Any], Any] | None:
+    """``compile_converter`` without ``deep``, given the annotation's own predicate (``accept``)."""
+    if not (convert or coerce):
+        return None
     try:
-        c = TypeContainer(None, key, None, expected)
+        c = TypeContainer(None, "?", None, expected)
     except InvalidDataError:
         return None
     #* Literal / type[X] / Never / Any are never converted. In Literal['auto'] | type[int] | float
@@ -293,7 +414,6 @@ def compile_converter(
     if convertible is None or convertible is object:
         return None
     targets = tuple(convertible) if isinstance(convertible, TypeUnion) else (convertible,)
-    accept = predicate(compile_spec(expected, allow_subclass, key))     # type: ignore[arg-type]
     return build_converter(targets, convert, coerce, accept or (lambda v: True))
 
 
