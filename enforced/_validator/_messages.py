@@ -6,7 +6,7 @@ from ._errors import jsonable, location, plain
 from ._checks import describe_check, metadata_checks
 from ._container import type_name, TypeContainer, TypeUnion
 from ._lifetime import cacheable, CACHE_LOCK, held, holds, make_room
-from ._text import describe_origin, short_repr
+from ._text import describe_origin, plain_origin, short_repr
 from ._type_conversion import is_model, is_transform
 from typing import Annotated, Any, Callable, get_args, get_origin, TYPE_CHECKING
 
@@ -121,11 +121,15 @@ SHAPE_RENDER = (shape_message, False, None)
 
 
 def missing_msg(fn: Callable[..., Any], missing: tuple[str, ...], record: dict[str, Any], inferred: bool) -> str:
-    names = ", ".join(
-        f"{formatter(m, 'bold_green')} (expecting type {formatter(format_annotation(record[m]), 'bold_yellow')})"
-        if m in record else formatter(m, 'bold_green')
-        for m in missing
-        )
+    #* The escape sequences as constants, and a loop: what a ``formatter`` call per word and a generator wrote.
+    yellow, unyellow, red, unred, green, ungreen = (_STYLES or _styles()) if colours_on() else _NO_STYLES
+    parts: list[str] = []
+    for m in missing:
+        if m in record:
+            parts.append(f"{green}{m}{ungreen} (expecting type {yellow}{format_annotation(record[m])}{unyellow})")
+        else:
+            parts.append(f"{green}{m}{ungreen}")
+    names = ", ".join(parts)
     noun = "argument" if len(missing) == 1 else "arguments"
     hint = " (inferred)" if inferred else ""
     return f"Missing required {noun} for {describe_origin(fn)}: {names}{hint}"
@@ -228,7 +232,8 @@ def expected_text(expected: Any, annotation: Any = None, raw: bool = True) -> st
     even equal the type of the rejected value (``expected type: 'str', got type 'str'`` for
     ``Literal['r', 'w']`` given ``'x'``): there the annotation itself is shown.
     """
-    if annotation is not None:
+    #* A plain class is neither a Literal nor ``type[X]``: no container is made to find that out (``errors()`` of a wrong type).
+    if annotation is not None and type(annotation) is not type:
         try:
             container = TypeContainer(None, "?", None, annotation)
             special = container._literal_values is not None or container._type_arg is not None
@@ -413,7 +418,7 @@ def _ctx(problem: "Problem", context: str, expected: Any) -> dict[str, Any]:
             pass
     elif kind == "missing_key":
         ctx["key"] = jsonable(problem.detail)
-    ctx["origin"] = plain(describe_origin(problem.origin)).strip("<>")
+    ctx["origin"] = plain_origin(problem.origin).strip("<>")
     ctx["context"] = context
     return ctx
 
