@@ -1,13 +1,9 @@
-#* Lazy on 3.15 (PEP 810): `ipaddress` and `urllib.parse` are read when a `Url`, `IpAddress` or `HostPort`
-#* checks a value, not when the types are defined (3.4 ms). Before 3.15 the list is an unused name and the
-#* imports below are as ever.
-__lazy_modules__ = ["ipaddress", "urllib.parse"]
+#* `ipaddress` and `urllib.parse` are imported by the functions that use them, when a `Url`, `IpAddress` or
+#* `HostPort` checks or reads a value, not when the types are defined (3.4 ms; on every Python, 0.5.2).
 from ._validator._type_data_model import TypeModel
 from ._validator._checks import Check
 from typing import Annotated, Any
 from datetime import datetime
-from urllib.parse import urlsplit
-import ipaddress
 import math
 import re
 
@@ -169,6 +165,7 @@ _PORT_TEXT = re.compile(r"[0-9]{1,5}\Z")
 
 def _check_host_name(host: str, missing: str) -> None:
     """A host name or an IPv4 address, as ``Url`` and ``HostPort`` take it; ``missing`` is the reason for none."""
+    import ipaddress
     if not host:
         raise ValueError(missing)
     labels = host[:-1].split(".") if host.endswith(".") else host.split(".")   # a trailing dot: a full name
@@ -189,6 +186,7 @@ def _check_port(port: str) -> str:
 
 
 def _is_ipv4(text: str) -> bool:
+    import ipaddress
     try:
         ipaddress.IPv4Address(text)
     except ValueError:
@@ -228,6 +226,7 @@ class Url(TypeModel[str]):
     """
     @classmethod
     def clean(cls, raw: str) -> str:
+        import ipaddress
         text = raw.strip()
         #* Before urlsplit, which drops tabs and line breaks without a word.
         if _has_space(text):
@@ -275,26 +274,31 @@ class Url(TypeModel[str]):
     @property
     def host(self) -> str:
         """The host, lower-cased; an IPv6 address without its brackets."""
+        from urllib.parse import urlsplit
         return urlsplit(self).hostname or ""
 
     @property
     def port(self) -> int:
         """The port written in the URL, else the scheme's own: 80 for http, 443 for https."""
+        from urllib.parse import urlsplit
         return urlsplit(self).port or (443 if self.scheme == "https" else 80)
 
     @property
     def path(self) -> str:
         """``"/items"``, or ``""`` when nothing follows the host."""
+        from urllib.parse import urlsplit
         return urlsplit(self).path
 
     @property
     def query(self) -> str:
         """What follows ``?``, without it: ``"page=2"``."""
+        from urllib.parse import urlsplit
         return urlsplit(self).query
 
     @property
     def fragment(self) -> str:
         """What follows ``#``, without it."""
+        from urllib.parse import urlsplit
         return urlsplit(self).fragment
 
 
@@ -321,6 +325,7 @@ class IpAddress(TypeModel[str]):
 
     @classmethod
     def clean(cls, raw: str) -> str:
+        import ipaddress
         text = raw.strip()
         if "/" in text:
             raise ValueError("must be one address, not a network (10.0.0.0/8)")
@@ -340,16 +345,19 @@ class IpAddress(TypeModel[str]):
     @property
     def version(self) -> int:
         """4 or 6."""
+        import ipaddress
         return ipaddress.ip_address(str.__str__(self)).version
 
     @property
     def is_private(self) -> bool:
         """True for an address of a private network, as ``ipaddress`` reads it."""
+        import ipaddress
         return ipaddress.ip_address(str.__str__(self)).is_private
 
     @property
     def is_loopback(self) -> bool:
         """True for this machine: ``127.0.0.0/8`` and ``::1``."""
+        import ipaddress
         return ipaddress.ip_address(str.__str__(self)).is_loopback
 
 
@@ -378,6 +386,7 @@ class HostPort(TypeModel[str]):
 
     @classmethod
     def clean(cls, raw: str) -> str:
+        import ipaddress
         text = raw.strip()
         if _has_space(text):
             raise ValueError("must not contain spaces or control characters")

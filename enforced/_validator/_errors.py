@@ -1,9 +1,7 @@
 """InvalidDataError and Problem: what is wrong with a call, as data, and how both are pickled."""
 
-#* Lazy on 3.15 (PEP 810): `json` is for `e.json()` and `pickle` for pickling an error, so `import enforced`
-#* doesn't pay for them (2.3 ms of 28). Before 3.15 the list is an unused name and the
-#* imports below are as ever.
-__lazy_modules__ = ["json", "pickle"]
+#* `json` is for `e.json()` and `pickle` for pickling an error: each is imported by the function that uses it,
+#* so `import enforced` doesn't pay for them (1.3 ms; on every Python, 0.5.2). Neither is on a checking path.
 from .._colours import colours_on, decide, decision, formatter, release, strip_colours
 from . import _text
 from ._text import break_trace_colouring, made_dataclass, render_error, short_repr
@@ -12,10 +10,8 @@ from ._shared_names import BOOTSTRAP_CODE_KEY
 from typing import Any, Callable, Literal
 from itertools import islice
 import collections
-import json
 import math
 import os
-import pickle
 import re
 import sys
 import threading
@@ -136,6 +132,7 @@ class InvalidDataError(TypeError):
 
     def json(self, *, include_input: bool = True, include_context: bool = True, indent: int | None = None) -> str:
         """``errors()`` as a JSON string: the body of a 422 response, say. The options are those of ``errors``."""
+        import json
         if indent is None:
             #* One encoder, made once: ``json.dumps`` with options makes a ``JSONEncoder`` per call,
             #* which cost more than the rest of a one-problem ``json()``. Encoding keeps no state.
@@ -474,6 +471,7 @@ _ENCODER: Any = None
 
 
 def _make_encoder() -> Any:
+    import json
     global _ENCODER
     _ENCODER = json.JSONEncoder(ensure_ascii = False, allow_nan = False, default = _last_resort)
     return _ENCODER
@@ -515,6 +513,7 @@ class Unpickled:
 
 def _picklable(part: Any) -> Any:
     """``part`` if pickle takes it, else a stand-in that shows its repr."""
+    import pickle
     if part is None or type(part) in (str, int, float, bool):
         return part
     try:

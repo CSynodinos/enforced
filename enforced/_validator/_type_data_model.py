@@ -1,12 +1,15 @@
 """TypeModel[T]: a single validated value that *is* a T (an ``Email`` is a ``str``)."""
 from typing import TYPE_CHECKING, Annotated, Any, Callable, ClassVar, Generic, Self, TypeVar, cast
 from abc import ABCMeta
-from decimal import Decimal
-from fractions import Fraction
 from ._type_conversion import FAILED        # the same sentinel the converters use
 
 #* Base types a model can extend: immutable and subclassable (so the value can *be* a T).
-_ALLOWED_BASES = (str, int, float, complex, bytes, Decimal, Fraction)
+def _allowed_bases() -> tuple[type, ...]:
+    """The base types a model may have. ``decimal`` and ``fractions`` are imported here, at the first
+    ``TypeModel[...]``, not with enforced (1.3 ms with ``numbers``; 0.5.2)."""
+    from decimal import Decimal
+    from fractions import Fraction
+    return (str, int, float, complex, bytes, Decimal, Fraction)
 
 
 def _base_slots(base: type) -> frozenset[str]:
@@ -80,9 +83,10 @@ class _TypeModel(Generic[T], metaclass = ModelMeta):
     def __class_getitem__(cls, base: type) -> type:
         if cls is not _TypeModel:
             raise TypeError(f"{cls.__name__} is already parameterised")
-        if not isinstance(base, type) or not issubclass(base, _ALLOWED_BASES) or base is bool:
+        allowed = _allowed_bases()
+        if not isinstance(base, type) or not issubclass(base, allowed) or base is bool:
             raise TypeError(f"TypeModel[{getattr(base, '__name__', base)}]: the base type must be one of "
-                            + ", ".join(t.__name__ for t in _ALLOWED_BASES))
+                            + ", ".join(t.__name__ for t in allowed))
         made = cls._BASES.get(base)
         if made is None:
             meta = ModelMeta if type(base) is type else _AbstractModelMeta

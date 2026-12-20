@@ -144,11 +144,13 @@ _UNITS: dict[str, int] = {
 _RANK = {unit: rank for rank, unit in enumerate(("w", "d", "h", "m", "s", "ms", "us"))} | {"µs": 6}
 _NUMBER = r"\d+(?:\.\d+)?"
 #* One part of the short form; "ms" and "us" before "m" and "s". Lower case only: "M" is never a minute.
-_PART = re.compile(rf"({_NUMBER})(ms|us|µs|w|d|h|m|s)")
-_ISO = re.compile(rf"(-)?P(?:({_NUMBER})W|(?:({_NUMBER})D)?(?:T(?:({_NUMBER})H)?(?:({_NUMBER})M)?(?:({_NUMBER})S)?)?)")
-_ISO_YEARS_MONTHS = re.compile(r"-?P(?:[^T]*[YM])")
-_BARE = re.compile(_NUMBER)
-_CLOCK = re.compile(r"(?:(-?\d+) days?, )?(\d+):([0-5]\d):([0-5]\d)(?:\.(\d{1,6}))?")
+#* Patterns as text, compiled by ``re``'s own cache at their first use, not at import (0.5.2): only a duration
+#* that is coerced reads them.
+_PART = rf"({_NUMBER})(ms|us|µs|w|d|h|m|s)"
+_ISO = rf"(-)?P(?:({_NUMBER})W|(?:({_NUMBER})D)?(?:T(?:({_NUMBER})H)?(?:({_NUMBER})M)?(?:({_NUMBER})S)?)?)"
+_ISO_YEARS_MONTHS = r"-?P(?:[^T]*[YM])"
+_BARE = _NUMBER
+_CLOCK = r"(?:(-?\d+) days?, )?(\d+):([0-5]\d):([0-5]\d)(?:\.(\d{1,6}))?"
 DURATION_FORMS = 'write it as "30s", "1h30m", "PT30S" or "0:00:30"'
 NUMBER_FOR_DURATION = 'write it with a unit: "30s", "5m"'
 
@@ -177,13 +179,13 @@ def parse_duration(text: str) -> int:
     if text.lstrip("+-").startswith("P"):
         return _iso_duration(text)
     if ":" in text:
-        if (clock := _CLOCK.fullmatch(text)) is None:
+        if (clock := re.fullmatch(_CLOCK, text)) is None:
             raise ValueError(f"not a duration: {DURATION_FORMS}")
         days, hours, minutes, seconds, fraction = clock.groups()
         total = (int(days or 0) * 86_400 + int(hours) * 3_600 + int(minutes) * 60 + int(seconds)) * 1_000_000
         return total + (int(fraction.ljust(6, "0")) if fraction else 0)
     sign, rest = (-1 if text[0] == "-" else 1, text[1:]) if text[0] in "+-" else (1, text)
-    if _BARE.fullmatch(rest):
+    if re.fullmatch(_BARE, rest):
         raise ValueError(NUMBER_FOR_DURATION)          # "30": seconds or milliseconds would be a guess
     if not rest:
         raise ValueError(f"not a duration: {DURATION_FORMS}")
@@ -191,7 +193,7 @@ def parse_duration(text: str) -> int:
     while position < len(rest):
         if position and rest[position] == " ":
             position += 1                               # one space between two parts, no more
-        part = _PART.match(rest, position)
+        part = re.compile(_PART).match(rest, position)
         if part is None:
             unit = re.match(rf"{_NUMBER}([^\d\s.]+)", rest[position:])
             if unit is not None:
@@ -207,9 +209,9 @@ def parse_duration(text: str) -> int:
 
 def _iso_duration(text: str) -> int:
     """`parse_duration` for an ISO 8601 duration (`PT30S`)."""
-    found = _ISO.fullmatch(text)
+    found = re.fullmatch(_ISO, text)
     if found is None:
-        if _ISO_YEARS_MONTHS.match(text):
+        if re.match(_ISO_YEARS_MONTHS, text):
             raise ValueError("years and months have no fixed length: write days or weeks (P30D, P4W)")
         raise ValueError(f"not a duration: {DURATION_FORMS}")
     minus, *parts = found.groups()
