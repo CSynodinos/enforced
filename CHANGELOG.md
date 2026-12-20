@@ -4,6 +4,18 @@ All notable changes to enforced. The format follows [Keep a Changelog](https://k
 the project uses [semantic versioning](https://semver.org/) (before 1.0, a minor or patch release may still change
 the API; such changes are listed under **Changed** and marked **breaking**).
 
+## [0.5.2] - 2026-12-20
+
+### Changed
+
+- **`import enforced` is a third faster** on every Python (23.1 -> 15.2 ms on 3.14, measured from a native disk):
+  what only one path needs is imported on that path. `json` and `pickle` with an error's `json()` and pickling;
+  `enforced.data_types` only when it is imported (`to_json` no longer loads it), and `ipaddress` / `urllib.parse` when a
+  `Url`, `IpAddress` or `HostPort` checks or reads a value; `decimal` and `fractions` at the first `TypeModel[...]`;
+  `dispatch`, `dispatchmethod`, `with_options`, `EnforcedOptions`, `protect`, `unwrap_protected`, `Ok` and `Err` at
+  their first use (PEP 562; `from enforced import *`, `dir()` and type checkers see them as before); the duration
+  patterns of `coerce` at the first duration. Nothing on a checking path changed (the differential fuzz is clean).
+
 ## [0.5.1] - 2026-12-19
 
 ### Changed
@@ -317,6 +329,7 @@ No change to what a call does or returns.
 The releases up to 0.1.3 have no changelog entries: see the
 [tags](https://github.com/CSynodinos/enforced/tags) for their code.
 
+[0.5.2]: https://github.com/CSynodinos/enforced/compare/v0.5.1...v0.5.2
 [0.5.1]: https://github.com/CSynodinos/enforced/compare/v0.5.0...v0.5.1
 [0.5.0]: https://github.com/CSynodinos/enforced/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/CSynodinos/enforced/compare/v0.3.2...v0.4.0
