@@ -5,18 +5,15 @@ so ``json.dumps`` writes its real text. Here it is written masked unless ``revea
 
 Not on any checking path: nothing here is imported by the checkers.
 """
-#* Lazy on 3.15 (PEP 810): `to_json` is the only user of these, and `enforced.data_types` brings `ipaddress`
-#* and `urllib.parse`: `import enforced` doesn't load them until `to_json` is called (or the types are imported). Before 3.15 the list is an unused name and the
-#* imports below are as ever.
-__lazy_modules__ = ["json", "enforced.data_types"]
-from .data_types import SecretStr
+#* `json` is imported by `to_json` (0.5.2, on every Python). `enforced.data_types` is never imported here: a
+#* `SecretStr` can only exist once that module is loaded, so it is looked for in `sys.modules` (`_is_secret`).
 from ._validator._transform import Transform
 from collections.abc import Mapping
 from datetime import date, time
 from enum import Enum
 from typing import Any
 import dataclasses
-import json
+import sys
 
 
 def to_json(obj: Any, *, indent: int | None = None, reveal_secrets: bool = False) -> str:
@@ -56,6 +53,7 @@ def to_json(obj: Any, *, indent: int | None = None, reveal_secrets: bool = False
         '{"user": "ana@example.com", "password": "**********", "at": "2026-10-22T09:30:00"}'
     """
     data = _plain(obj, reveal_secrets, "", set())
+    import json
     try:
         return json.dumps(data, indent = indent, ensure_ascii = False, allow_nan = False)
     except ValueError as e:
@@ -71,6 +69,12 @@ def _written_as_text(cls: type) -> bool:
     return any((getattr(base, "__module__", "").split(".")[0], base.__qualname__) in _AS_TEXT for base in cls.__mro__)
 
 
+def _is_secret(value: str) -> bool:
+    """Whether a ``str`` subclass is a ``SecretStr``: none exists before ``enforced.data_types`` is imported."""
+    types = sys.modules.get("enforced.data_types")
+    return types is not None and isinstance(value, types.SecretStr)
+
+
 def _where(path: str) -> str:
     return f" at {path}" if path else ""
 
@@ -80,13 +84,13 @@ def _plain(value: Any, reveal: bool, path: str, active: set[int]) -> Any:
     mask = str
     if value is None or type(value) in (bool, int, float, str):
         return value
-    if isinstance(value, SecretStr):
-        return str.__str__(value) if reveal else mask(value)
     if isinstance(value, Enum):
         return _plain(value.value, reveal, path, active)
     if isinstance(value, bool):
         return bool(value)
     if isinstance(value, str):
+        if _is_secret(value):
+            return str.__str__(value) if reveal else mask(value)
         return str.__str__(value)                                   # a subclass's own text, not its __str__
     if isinstance(value, int):
         return int(value)
@@ -130,10 +134,8 @@ def _key(key: Any, path: str) -> Any:
         key = key.value
     if key is None or type(key) in (str, int, float, bool):
         return key
-    if isinstance(key, SecretStr):
-        return str(key)                                             # the mask
     if isinstance(key, str):
-        return str.__str__(key)
+        return str(key) if _is_secret(key) else str.__str__(key)  # the mask for a secret
     if isinstance(key, int):
         return int(key)
     if isinstance(key, float):
