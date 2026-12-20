@@ -128,6 +128,49 @@ _COERCIONS: dict[type, Converter] = {
     }
 
 
+# ── Literal members from text (0.5.3, PLAN_0.5.3.md section 1) ──────────────
+
+def literal_from_text(members: "tuple[Any, ...]") -> Converter | None:
+    """
+    Under ``coerce``: text -> the first ``Literal`` member (declared order) whose own text it is.
+
+    An int or float member by ``str(member) == text`` exactly (no stripping, no parsing: ``"01"``,
+    ``" 3"`` and ``"1e0"`` are no member's text; ``Literal[1.0]`` refuses ``"1"``). A bool member
+    where the bool coercion reads the text as it (``"true"`` -> ``True``). ``None``, enum members
+    and anything else are never made of text; a str member is already itself. ``None`` when no
+    member can be.
+    """
+    by_text: dict[str, Any] = {}
+    has_bool = False
+    for member in members:
+        kind = type(member)
+        if kind is int or kind is float:
+            by_text.setdefault(str(member), member)
+        elif kind is bool:
+            has_bool = True
+    if not by_text and not has_bool:
+        return None
+    if not has_bool:
+        def to_literal(value: Any) -> Any:
+            return by_text.get(value, FAILED) if type(value) is str else FAILED
+        return to_literal
+
+    order = tuple(m for m in members if type(m) in (int, float, bool))
+
+    def to_literal_or_bool(value: Any) -> Any:
+        if type(value) is not str:
+            return FAILED
+        read = _coerce_bool(value)
+        for member in order:
+            if type(member) is bool:
+                if read is member:
+                    return member
+            elif str(member) == value:
+                return member
+        return FAILED
+    return to_literal_or_bool
+
+
 # ── durations: text -> timedelta ───────────────────
 
 #* Microseconds per unit, largest first: the order a duration's parts must come in.
