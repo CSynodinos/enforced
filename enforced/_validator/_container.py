@@ -123,6 +123,7 @@ class TypeContainer:
     #* What an annotation unpacks to (see __init__, where each is explained).
     _expected_type: "type | TypeUnion"
     _literal_values: "frozenset | None"
+    _literal_order: "tuple[Any, ...]"                   # the same values in the order written (text -> member, 0.5.3)
     _other_types: "type | TypeUnion | None"
     _is_never: bool
     _type_arg: "type | TypeUnion | None"
@@ -141,14 +142,16 @@ class TypeContainer:
         if type(expected_type) is type and expected_type not in _TYPING_FILES:
             self._expected_type = self._other_types = expected_type
             self._literal_values = self._type_arg = self._constraints = self._plain_types = None
+            self._literal_order = ()
             self._is_never = False
             return
         entry = _UNPACKED.get(id(expected_type))
         if entry is not None and holds(entry[0], expected_type):
             (_, self._expected_type, self._literal_values, self._other_types, self._is_never, self._type_arg,
-             self._constraints, self._plain_types) = entry
+             self._constraints, self._plain_types, self._literal_order) = entry
             return
         self._literal_values = None                     # set by Literal branch (merged across Literals)
+        self._literal_order = ()                        # set by Literal branch: every value, in the order written
         self._literal_types: list[type] = []            # the runtime types Literal values contributed
         self._constraint_groups: list[tuple[Any, tuple[Callable[[Any], Any], ...]]] = []   # Annotated[T, check]
         self._constrained_types: list[type] = []        # the runtime types constrained members contributed
@@ -185,7 +188,7 @@ class TypeContainer:
             #* The entry goes when the annotation does (see ``held``), so the id is this annotation's.
             _UNPACKED[id(expected_type)] = (
                 held(expected_type, _UNPACKED, id(expected_type)), self._expected_type, self._literal_values, self._other_types,
-                self._is_never, self._type_arg, self._constraints, self._plain_types,
+                self._is_never, self._type_arg, self._constraints, self._plain_types, self._literal_order,
                 )
         return
 
@@ -293,6 +296,7 @@ class TypeContainer:
             #* separately (see _non_literal_types), so Literal['r'] | None still accepts None.
             values = frozenset((type(v), v) for v in args)
             self._literal_values = values if self._literal_values is None else self._literal_values | values
+            self._literal_order += args
             seen: set[type] = set()
             flattened = []
             for v in args:

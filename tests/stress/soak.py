@@ -129,6 +129,20 @@ class _Speaks(typing.Protocol):
     def speak(self) -> str: ...
 
 
+#* The deep cache keeps the first annotation of each shape for every later one written the same way (by design:
+#* PLAN_0.5.3 section 3). Made before every round (``sample`` empties the cache), so the one it keeps is this
+#* one, never a round's.
+_FIRST_OF_ITS_SHAPE = dict[str, list[int]]
+
+
+def warm_shapes() -> None:
+    for deep in (False, True):
+        @enforced.dataclass(coerce = True, deep = deep)
+        class Warm:
+            tags: _FIRST_OF_ITS_SHAPE = dataclasses.field(default_factory = dict)     # type: ignore[valid-type]
+        Warm(tags = {"a": ["1"]})
+
+
 def run_time_classes(rounds: int) -> list[weakref.ref]:
     """A class of each metaclass (type, ABCMeta, Enum, a Protocol) made and used, and a ``dict[str, list[int]]``
     written in one: weak references to each, every one of which must be gone at the sample (PLAN_0.5.3 2 and 3)."""
@@ -183,10 +197,15 @@ def main(
         settings = threads.Settings(count, timeout, seed + rounds)
         for name, body in chosen:
             report.run(name, lambda: body(report, settings))
+        warm_shapes()
         refs = run_time_classes(rounds)
         rounds += 1
-        samples.append(sample(rounds, started))
+        #* Counted before ``sample`` empties the annotation caches: a class or annotation one of them still holds
+        #* is exactly what this is to find.
+        for _ in range(3):
+            gc.collect()
         kept = sum(ref() is not None for ref in refs)
+        samples.append(sample(rounds, started))
         report.check(kept == 0, "soak: classes made at run time, and their annotations, go", f"{kept} of {len(refs)} kept")
         if not quiet:
             entry = samples[-1]

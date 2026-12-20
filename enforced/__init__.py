@@ -44,7 +44,7 @@ def __dir__() -> list[str]:
     return sorted(set(globals()) | set(_LAZY))
 
 
-__version__ = "0.5.2"
+__version__ = "0.5.3"
 
 
 #* What the package offers. Type checkers read this list too: in a package that ships ``py.typed``,

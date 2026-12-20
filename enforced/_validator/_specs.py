@@ -7,10 +7,9 @@ from ._container import (
     )
 from ._errors import InvalidDataError
 from ._file_types import FileType
-from ._record_strings import read_annotation
 from ._lifetime import CACHE_LOCK, can_go, held, holds, make_room, names_a_class, not_cached
 from ._type_conversion import build_converter, FAILED, hook_bug, is_model_class, literal_from_text
-from typing import Annotated, Any, Callable, ForwardRef, get_args, get_origin, List, Literal, TypeAliasType, Union, Unpack
+from typing import Any, Callable, get_args, get_origin, List, Literal, Union, Unpack
 from types import GenericAlias, NoneType
 
 
@@ -410,11 +409,11 @@ def _converter_of(expected: Any, allow_subclass: bool, convert: bool, coerce: bo
     #* Literal / type[X] / Never / Any are never converted. In Literal['auto'] | type[int] | float
     #* only the other members convert (1 -> 1.0); conversion never produces a class. Under coerce
     #* alone, text is a Literal member whose own text it is ("3" -> 3, literal_from_text): tried
-    #* before the other members (a str reaches no other member's conversion, only its coercion).
+    #* after every other member (``_literal_last``), so it only takes what they all refuse.
     if c._is_never or c._expected_type is object:
         return None
     accepts = accept or (lambda v: True)
-    from_text = literal_from_text(_literal_members(expected)) if coerce and c._literal_values is not None else None
+    from_text = literal_from_text(c._literal_order) if coerce and c._literal_values is not None else None
     convertible = c._other_types
     others = None
     if convertible is not None and convertible is not object:
@@ -422,40 +421,22 @@ def _converter_of(expected: Any, allow_subclass: bool, convert: bool, coerce: bo
         others = build_converter(targets, convert, coerce, accepts)
     if from_text is None:
         return others
-    return _literal_first(from_text, others, accepts)
+    return _literal_last(from_text, others, accepts)
 
 
-def _literal_first(from_text: Callable[[Any], Any], others: Callable[[Any], Any] | None,
-                   accept: Callable[[Any], bool]) -> Callable[[Any], Any]:
-    """The converter of an annotation with Literal members: a member made of text first, then the other members'."""
+def _literal_last(from_text: Callable[[Any], Any], others: Callable[[Any], Any] | None,
+                  accept: Callable[[Any], bool]) -> Callable[[Any], Any]:
+    """
+    The converter of an annotation with Literal members: the other members' conversions first, then a member made
+    of text. Last, so that it only takes what every other member refused: nothing accepted before 0.5.3 changes
+    (``float | Literal[3]`` still makes ``"3"`` the float ``3.0``). ``UnionNode`` keeps the same order under ``deep``.
+    """
     def converter(value: Any) -> Any:
+        if others is not None and (out := others(value)) is not FAILED:
+            return out
         member = from_text(value)
-        if member is not FAILED and accept(member):
-            return member
-        return others(value) if others is not None else FAILED
+        return member if member is not FAILED and accept(member) else FAILED
     return converter
-
-
-def _literal_members(annotation: Any, depth: int = 0) -> tuple:
-    """The values of every ``Literal`` in ``annotation``, in the order written (through unions, ``Annotated``, aliases)."""
-    if depth > 20:
-        return ()
-    if isinstance(annotation, (str, ForwardRef)):           # a record's text: read as data, as TypeContainer does
-        try:
-            annotation = read_annotation(annotation if isinstance(annotation, str) else annotation.__forward_arg__)
-        except Exception:
-            return ()
-        return _literal_members(annotation, depth + 1)
-    if isinstance(annotation, TypeAliasType):
-        return _literal_members(annotation.__value__, depth + 1)
-    origin = get_origin(annotation)
-    if origin is Literal:
-        return get_args(annotation)
-    if origin is Annotated:
-        return _literal_members(get_args(annotation)[0], depth + 1)
-    if origin is Union or isinstance(annotation, UNION_TYPES):
-        return tuple(v for arg in get_args(annotation) for v in _literal_members(arg, depth + 1))
-    return ()
 
 
 def predicate(spec: tuple) -> Callable[[Any], bool] | None:

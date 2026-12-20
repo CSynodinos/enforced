@@ -197,8 +197,15 @@ def test_a_literal_beside_other_members():
     @validate(coerce = True)
     def g(x: Literal[3] | float) -> object:
         return x
-    assert _each_tier(g, "3") == 3 and type(g("3")) is int
+    #* The text step comes after every other member's conversion, wherever the Literal is written: it only takes
+    #* what was refused before 0.5.3, so "3" is still the float it was.
+    assert _each_tier(g, "3") == 3.0 and type(g("3")) is float
     assert _each_tier(g, "2.5") == 2.5
+
+    @validate(coerce = True)
+    def h(x: Literal[3] | list) -> object:
+        return x
+    assert _each_tier(h, "3") == 3 and type(h("3")) is int        # list takes no text: the member does
 
 
 def test_literal_text_inside_deep_items():
@@ -231,3 +238,53 @@ def test_literal_text_in_a_record():
     assert validate_record(spec) == ((), {"x": 4})
     with pytest.raises(InvalidDataError):
         validate_record({**spec, "coerce": False})
+
+
+# ── found by the review of 0.5.3 ─────────────────────────────────────────────
+
+@pytest.mark.parametrize("deep", [False, True])
+def test_text_for_a_literal_is_the_same_with_and_without_deep(deep):
+    #* A union with a deep member goes through _deep.UnionNode, which tries a Literal last as _literal_last does.
+    @validate(coerce = True, deep = deep)
+    def f(x: Literal[3] | float | list[int]) -> object:
+        return x
+
+    @validate(coerce = True, deep = deep)
+    def g(x: Literal[1] | bool | list[int]) -> object:
+        return x
+
+    @validate(coerce = True, deep = deep)
+    def h(x: Literal[3] | list[int]) -> object:
+        return x
+    assert repr(_each_tier(f, "3")) == "3.0"
+    assert _each_tier(g, "1") is True
+    assert repr(_each_tier(h, "3")) == "3"
+
+
+def test_a_literal_inside_an_init_var_is_read_from_text():
+    from dataclasses import InitVar
+
+    @dataclass(coerce = True)
+    class D:
+        z: InitVar[Literal[3, 4]]
+
+        def __post_init__(self, z: int) -> None:
+            self.got = z
+    assert D("3").got == 3 and type(D("4").got) is int
+
+
+def test_a_member_too_long_to_write_is_skipped_not_raised():
+    @validate(coerce = True)
+    def f(x: Literal[10 ** 5000, 2]) -> object:
+        return x
+    assert _each_tier(f, "2") == 2
+
+
+def test_a_bool_member_takes_no_text_with_whitespace_around_it():
+    @validate(coerce = True)
+    def f(x: Literal[1, True]) -> object:
+        return x
+    assert _each_tier(f, "yes") is True and _each_tier(f, "1") == 1
+    for text in (" 1", "yes ", " true"):
+        with pytest.raises(InvalidDataError):
+            f(text)
