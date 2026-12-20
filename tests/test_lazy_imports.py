@@ -5,6 +5,8 @@ PLAN_imports.md): ``json`` and ``pickle`` (an error's ``json()`` and pickling), 
 ``TypeModel[...]``), and dispatch, the options sets and ``protect``'s results (their first use, PEP 562).
 """
 import subprocess
+
+import pytest
 import sys
 
 LAZY = (
@@ -104,3 +106,12 @@ def test_the_names_imported_at_their_first_use_are_the_real_ones():
         "True",
         "module 'enforced' has no attribute 'nothing_here'",
         ]
+
+
+def test_dir_and_a_missing_name_in_this_interpreter():
+    #* The same as above, in the interpreter coverage measures.
+    import enforced
+    names = dir(enforced)
+    assert set(enforced.__all__) <= set(names) and names == sorted(names)
+    with pytest.raises(AttributeError, match = "has no attribute 'nothing_here'"):
+        enforced.nothing_here                   # noqa: B018
