@@ -32,6 +32,9 @@ def test_importing_enforced_leaves_what_only_a_path_needs_unloaded():
 def test_each_lazy_module_is_loaded_where_it_is_needed_and_works():
     out = _run(
         "import pickle as p, sys\n"           # pickle itself is the test's: an error must pickle all the same
+        #* What the interpreter had before enforced (coverage, under CI, imports urllib.parse and ipaddress itself).
+        "before = {name for name in ('ipaddress', 'urllib.parse') if name in sys.modules}\n"
+        "loaded = lambda name: name in sys.modules and name not in before\n"
         "import enforced\n"
         "from enforced import validate, to_json, InvalidDataError\n"
         "@validate\n"
@@ -46,7 +49,7 @@ def test_each_lazy_module_is_loaded_where_it_is_needed_and_works():
         "text = to_json({'a': 1})\n"
         "print('enforced.data_types' in sys.modules, text)\n"     # no SecretStr can exist yet: not loaded
         "from enforced.data_types import IpAddress, Url, SecretStr\n"
-        "print('ipaddress' in sys.modules, 'urllib.parse' in sys.modules)\n"
+        "print(loaded('ipaddress'), loaded('urllib.parse'))\n"
         "print(IpAddress('::0001'), Url('HTTP://X.example:81/a').port)\n"
         "print('ipaddress' in sys.modules, 'urllib.parse' in sys.modules)\n"
         "print(to_json({SecretStr('k'): SecretStr('v')}))\n"
