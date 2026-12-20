@@ -3273,6 +3273,9 @@ def _run_time_classes_go() -> tuple[bool, ...]:
         return ref() is None
 
     makers = (lambda: type("Inner", (), {}), lambda: _abc.ABCMeta("Inner", (), {}), lambda: _enum.Enum("Inner", "A B"))
+    #* The deep cache keeps the first annotation of a shape for every later one (by design), so the first trial may
+    #* be the one that stays, depending on what ran before it (3.15's CI: nothing had): it is not counted.
+    annotation_trial()
     return (*(trial(make, deep) for make in makers for deep in (False, True)), annotation_trial(), annotation_trial())
 
 
