@@ -118,3 +118,116 @@ def test_literal_union_details():
     with pytest.raises(InvalidDataError) as exc:
         table({"a": "x"})
     assert [p.parameter for p in exc.value.problems] == ["rows['a']"]
+
+
+# ── Literal members from text under coerce (0.5.3) ───────────────────────────
+#* Each call is made 70 times, so the general path and the compiled wrapper both answer, whatever COMPILE_AFTER is.
+
+def _each_tier(fn, *args):
+    results = {repr(fn(*args)) for _ in range(70)}
+    assert len(results) == 1
+    return fn(*args)
+
+
+def _refused_each_tier(fn, *args):
+    messages = set()
+    for _ in range(70):
+        with pytest.raises(InvalidDataError) as exc:
+            fn(*args)
+        messages.add(str(exc.value))
+    assert len(messages) == 1
+    return messages.pop()
+
+
+@pytest.mark.parametrize("annotation, text, member", [
+    (Literal[3, 4], "3", 3),
+    (Literal[3, 4], "4", 4),
+    (Literal[-2], "-2", -2),
+    (Literal[1.5], "1.5", 1.5),
+    (Literal[1.0], "1.0", 1.0),
+    (Literal[True], "true", True),
+    (Literal[False], "no", False),
+    (Literal[1, True], "1", 1),                 # the first member in declared order
+    (Literal[True, 1], "1", True),
+    (Literal[1, "1"], "1", "1"),                # already a member (D2)
+    (Literal[3] | None, "3", 3),
+    (Optional[Literal[3, 4]], "4", 4),
+    ])
+def test_text_is_the_literal_member_whose_text_it_is_under_coerce(annotation, text, member):
+    @validate(coerce = True)
+    def f(x: annotation):                       # type: ignore[valid-type]
+        return x
+    got = _each_tier(f, text)
+    assert got == member and type(got) is type(member)
+
+
+@pytest.mark.parametrize("annotation, text", [
+    (Literal[3, 4], "5"),
+    (Literal[3, 4], " 3"),
+    (Literal[3, 4], "03"),
+    (Literal[3], "3.0"),
+    (Literal[1], "1e0"),
+    (Literal[1.0], "1"),                        # str(1.0) is "1.0" (D3)
+    (Literal[True], "false"),
+    (Literal[None], "None"),
+    (Literal[3] | None, "None"),
+    ])
+def test_text_that_is_no_members_text_is_refused_as_before(annotation, text):
+    @validate(coerce = True)
+    def f(x: annotation):                       # type: ignore[valid-type]
+        return x
+    message = _refused_each_tier(f, text)
+    assert "expected type" in message and "got type 'str'" in message
+
+
+def test_without_coerce_text_is_still_refused():
+    @validate
+    def f(x: Literal[3, 4]) -> int:
+        return x
+    assert _refused_each_tier(f, "3").endswith(
+        "For parameter x of <Function f>: expected type: 'Literal[3, 4]', got type 'str' (Value: '3')")
+
+
+def test_a_literal_beside_other_members():
+    @validate(coerce = True)
+    def f(x: Literal[1, 2] | str) -> object:
+        return x
+    assert _each_tier(f, "1") == "1"            # the str member takes it as it is
+
+    @validate(coerce = True)
+    def g(x: Literal[3] | float) -> object:
+        return x
+    assert _each_tier(g, "3") == 3 and type(g("3")) is int
+    assert _each_tier(g, "2.5") == 2.5
+
+
+def test_literal_text_inside_deep_items():
+    @validate(coerce = True, deep = True)
+    def f(xs: list[Literal[3, 4]], m: dict[str, Literal[5]]) -> object:
+        return xs, m
+    assert _each_tier(f, ["3", 4], {"a": "5"}) == ([3, 4], {"a": 5})
+    with pytest.raises(InvalidDataError) as exc:
+        f(["3", "6"], {})
+    assert [p.parameter for p in exc.value.problems] == ["xs[1]"]
+
+
+def test_literal_text_for_a_dataclass_field_and_its_assignment():
+    @dataclass(coerce = True)
+    class Job:
+        level: Literal[1, 2]
+
+    for _ in range(70):
+        job = Job("2")
+        assert job.level == 2 and type(job.level) is int
+        job.level = "1"
+        assert job.level == 1 and type(job.level) is int
+        with pytest.raises(InvalidDataError):
+            job.level = "3"
+
+
+def test_literal_text_in_a_record():
+    from enforced import validate_record
+    spec = {"object_name": "f", "record": {"x": "Literal[3, 4]"}, "kwargs": {"x": "4"}, "coerce": True}
+    assert validate_record(spec) == ((), {"x": 4})
+    with pytest.raises(InvalidDataError):
+        validate_record({**spec, "coerce": False})

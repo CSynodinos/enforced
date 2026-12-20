@@ -1196,6 +1196,22 @@ expect_value("enforce.exempt: the methods are left as they were",    [False, Fal
 expect_value("enforce.exempt: still a classmethod, a staticmethod",  (True, True),
              lambda: (isinstance(vars(EReport)["blank"], classmethod), isinstance(vars(EReport)["width"], staticmethod)))
 expect_exact("own @validate(coerce=True) under a class without",     42, e_report.pages, "42")
+
+#* 0.5.3: under coerce, text is the Literal member whose own text it is; nothing else changes.
+@validate(coerce=True)
+def lit_port(p: Literal[80, 443] | None, ratio: Literal[0.5, True] = True) -> Any:
+    return p, ratio
+
+@validate
+def lit_plain(p: Literal[80, 443]) -> Any:
+    return p
+
+expect_exact("Literal from text under coerce: '443' -> 443",          (443, True), lit_port, "443")
+expect_exact("Literal from text: float and bool members",              (80, 0.5), lit_port, "80", "0.5")
+expect_exact("Literal from text: 'yes' is the True member",            (80, True), lit_port, "80", "yes")
+expect_raises("Literal from text: ' 80' is no member's text",          lit_port, " 80")
+expect_raises("Literal from text: '0443' is no member's text",         lit_port, "0443")
+expect_raises("Literal from text: not without coerce",                 lit_plain, "80")
 expect_raises("the class itself does not coerce",                    e_report.add, 42)
 expect_ok("own strict @validate: exact type",                        e_report.owner, e_report, Animal())
 expect_raises("own strict @validate: subclass rejected",             e_report.owner, e_report, Dog())
@@ -1688,7 +1704,8 @@ expect_raises("... a time is no datetime",           k_datetime, datetime.time(1
 expect_value("str -> bytes (UTF-8)",                 b"hi", k_bytes, "hi")
 expect_value("union: int fails, float parses",       1.5, k_union, "1.5")
 expect_value("union: lossless conversion beats coercion", 1.0, k_order, 1)
-expect_raises("Literal never coerced",               k_literal, "1")
+expect_ok("Literal: text is the member whose text it is", k_literal, "1")
+expect_raises("Literal: no other text is",            k_literal, "01")
 expect_message("return value never coerced (its argument is)",
                ("For return value of <Function k_return>: expected type: 'int', got type 'str' (Value: '11')",), k_return, "11")
 expect_value("return value still converted (int -> float)", 2.0, k_return_float)
