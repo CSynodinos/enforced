@@ -2996,7 +2996,7 @@ def test_unpacked_cache_evicts_the_oldest_entry_when_full(monkeypatch):
 def test_deep_node_cache_evicts_the_oldest_entry_when_full(monkeypatch):
     monkeypatch.setattr(_specs, "_DEEP_NODES_MAX", 6)
     monkeypatch.setattr(_specs, "_DEEP_NODES", {})
-    annotations = [list[int] for _ in range(30)]
+    annotations = [list[Annotated[int, n]] for n in range(30)]     # no shape: kept by identity
     for annotation in annotations:
         node = _specs.deep_node(annotation, True, True, False)
         assert node is not None and (id(annotation), True, True, False) in _specs._DEEP_NODES
@@ -4141,6 +4141,80 @@ def test_the_shallow_caches_keep_no_class_alive():
     for _ in range(3):
         gc.collect()
     assert sum(r() is not None for r in refs) == 0
+
+
+@typing.runtime_checkable
+class _Speaks(typing.Protocol):
+    def speak(self) -> str: ...
+
+
+_METACLASS_KINDS = {
+    "type": lambda i: type(f"Made{i}", (), {}),
+    "ABCMeta": lambda i: abc.ABCMeta(f"Made{i}", (), {}),
+    "Enum": lambda i: enum.Enum(f"Made{i}", "A B"),
+    "Protocol": lambda i: type(f"Made{i}", (_Speaks,), {"speak": lambda self: "hi"}),
+}
+
+
+@pytest.mark.parametrize("deep", [False, True])
+@pytest.mark.parametrize("kind", list(_METACLASS_KINDS))
+def test_a_class_made_at_run_time_goes_whatever_its_metaclass(kind, deep):
+    #* A class whose metaclass isn't ``type`` missed the short way of ``TypeContainer`` and was cached
+    #* in ``_UNPACKED``, whose entry held the class: it stayed until 4,096 newer annotations came.
+    import gc
+    import weakref
+    refs = []
+    for i in range(40):
+        made = _METACLASS_KINDS[kind](i)
+        value = next(iter(made)) if isinstance(made, enum.EnumMeta) else made()
+
+        def f(a: made, b: made | None = None, c: list[made] | None = None) -> made:
+            return a
+
+        @dataclass(deep = deep)
+        class Outer:
+            part: made
+            many: list[made] | None = None
+
+        g = validate(f, check_return = True, deep = deep)
+        assert g(value, value, [value]) is value
+        Outer(part = value, many = [value]).part = value
+        with pytest.raises(InvalidDataError):
+            g(5)
+        with pytest.raises(InvalidDataError):
+            Outer(part = 5)
+        refs.append(weakref.ref(made))
+    del made, f, g, value, Outer
+    for _ in range(3):
+        gc.collect()
+    assert sum(r() is not None for r in refs) == 0
+
+
+def test_annotations_of_classes_made_at_run_time_go_with_them():
+    #* ``dict[str, list[int]]`` written in a class made at run time: its deep node is kept by shape, so the
+    #* annotation itself (and its entries in ``_UNPACKED`` / ``_SHAPES``) go with the class.
+    import gc
+    import weakref
+    from enforced._validator import _container
+
+    def made() -> "weakref.ref":
+        annotation = dict[str, list[int]]
+
+        @dataclass(coerce = True, deep = True)
+        class Made:
+            tags: annotation
+        assert Made(tags = {"a": ["1"]}).tags == {"a": [1]}
+        with pytest.raises(InvalidDataError):
+            Made(tags = {"a": ["x"]})
+        return weakref.ref(annotation)
+
+    made()
+    sizes = (len(_container._UNPACKED), len(_specs._SHAPES), len(_specs._DEEP_NODES))
+    refs = [made() for _ in range(60)]
+    for _ in range(3):
+        gc.collect()
+    assert sum(r() is not None for r in refs) == 0
+    assert (len(_container._UNPACKED), len(_specs._SHAPES), len(_specs._DEEP_NODES)) <= tuple(n + 2 for n in sizes)
 
 
 def test_annotations_written_the_same_way_compile_alike():

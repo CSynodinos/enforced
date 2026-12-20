@@ -3,7 +3,7 @@ from .._colours import formatter
 from ._checks import CHECK_ERRORS, check_failure, metadata_checks, refusal, REFUSED
 from ._errors import InvalidDataError
 from ._file_types import file_stand_in, FileType
-from ._lifetime import cacheable, held, holds, make_room, not_cached
+from ._lifetime import cacheable, can_go, held, holds, make_room, not_cached
 from ._record_strings import read_annotation
 from ._text import break_trace_colouring, describe_origin, short_repr
 from typing import (
@@ -174,6 +174,11 @@ class TypeContainer:
         del (self._literal_types, self._flat_with_repeats, self._constraint_groups, self._constrained_types,
              self._class_targets, self._class_members)
         if id(expected_type) in not_cached or not cacheable(expected_type):     # made for one class (``made_for``)
+            return
+        #* A class whose metaclass isn't ``type`` (an ABC, an Enum, a Protocol) missed the short way
+        #* above; what it unpacks to is the class itself, held strongly by the entry, so a weak key would
+        #* never fire. One that can go is worked out again each time instead (only when a check is made).
+        if isinstance(expected_type, type) and can_go(expected_type):
             return
         with _UNPACKED_LOCK:
             make_room(_UNPACKED, _UNPACKED_MAX)

@@ -439,7 +439,8 @@ def predicate(spec: tuple) -> Callable[[Any], bool] | None:
             return target
 
 
-#* (id(annotation), allow_subclass, convert, coerce) -> (the annotation, node). A node keeps its
+#* (shape, allow_subclass, convert, coerce) -> (_BY_SHAPE, node), or for an annotation without a shape
+#* (id(annotation), ...) -> (the annotation, held, node). A node keeps its
 #* annotation (for messages), so the id can't be another object's while the entry is here. That
 #* is also why some annotations are never put here (see the end of ``deep_node``). When the cache
 #* is full its oldest entry makes room (``CACHE_LOCK``, as for ``_CODE_CACHE``).
@@ -459,10 +460,22 @@ def deep_node(expected: Any, allow_subclass: bool, convert: bool, coerce: bool,
     #* not from the cache, where a class made at run time would be kept alive.
     if type(expected) is type and not issubclass(expected, tuple):
         return None
-    key = (id(expected), allow_subclass, convert, coerce)
-    entry = _DEEP_NODES.get(key)
-    if entry is not None and holds(entry[0], expected):
-        return entry[1]
+    #* Kept by shape where there is one (as ``compiled`` does): a node keeps its annotation, for
+    #* messages, so an entry by id could never go by itself, and every ``dict[str, list[int]]`` written
+    #* in a class made at run time stayed until 4,096 newer ones pushed it out (about 30 KB a class).
+    #* By shape, the first such annotation is kept and serves every other written the same way (an
+    #* equal annotation: it reads the same in a message), and those go with their class.
+    shape = shape_of(expected)
+    if shape is not None:
+        key: tuple = (shape, allow_subclass, convert, coerce)
+        entry = _DEEP_NODES.get(key)
+        if entry is not None:
+            return entry[1]
+    else:
+        key = (id(expected), allow_subclass, convert, coerce)
+        entry = _DEEP_NODES.get(key)
+        if entry is not None and holds(entry[0], expected):
+            return entry[1]
 
     def make_leaf(annotation: Any) -> Any:
         spec = compile_spec(annotation, allow_subclass)
@@ -478,11 +491,11 @@ def deep_node(expected: Any, allow_subclass: bool, convert: bool, coerce: bool,
     #* Not cached: an annotation made for one class (see ``made_for``), and one that names a class that
     #* can go. A node keeps its annotation, for messages, so its entry could never go by itself, and
     #* the class would stay with it.
-    if id(expected) in not_cached or names_a_class(expected, can_go):
+    if shape is None and (id(expected) in not_cached or names_a_class(expected, can_go)):
         return result
     with CACHE_LOCK:
         make_room(_DEEP_NODES, _DEEP_NODES_MAX)
-        _DEEP_NODES[key] = (held(expected, _DEEP_NODES, key), result)
+        _DEEP_NODES[key] = (_BY_SHAPE if shape is not None else held(expected, _DEEP_NODES, key), result)
     return result
 
 
