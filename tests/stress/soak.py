@@ -23,13 +23,19 @@ from __future__ import annotations
 
 from _common import Report
 from typing import Any
+import abc
 import argparse
+import dataclasses
+import enum
+import enforced
 import gc
 import os
 import re
 import statistics
 import sys
 import time
+import typing
+import weakref
 
 import threads
 
@@ -118,6 +124,39 @@ def caches_bounded(report: Report, samples: list[dict[str, Any]]) -> None:
         report.check(most <= limit, f"soak: {name} stays at its limit ({limit}) or below", f"held {most}")
 
 
+@typing.runtime_checkable
+class _Speaks(typing.Protocol):
+    def speak(self) -> str: ...
+
+
+def run_time_classes(rounds: int) -> list[weakref.ref]:
+    """A class of each metaclass (type, ABCMeta, Enum, a Protocol) made and used, and a ``dict[str, list[int]]``
+    written in one: weak references to each, every one of which must be gone at the sample (PLAN_0.5.3 2 and 3)."""
+    refs: list[weakref.ref] = []
+    makers = (
+        lambda: type(f"Made{rounds}", (), {}),
+        lambda: abc.ABCMeta(f"Made{rounds}", (), {}),
+        lambda: enum.Enum(f"Made{rounds}", "A B"),
+        lambda: type(f"Made{rounds}", (_Speaks,), {"speak": lambda self: "hi"}),
+        )
+    for make in makers:
+        for deep in (False, True):
+            made = make()
+            value = next(iter(made)) if isinstance(made, enum.EnumMeta) else made()
+            annotation = dict[str, list[int]]
+
+            @enforced.dataclass(coerce = True, deep = deep)
+            class Outer:
+                part: made                                      # type: ignore[valid-type]
+                many: list[made] | None = None                  # type: ignore[valid-type]
+                #* Not ``annotation | None``: on 3.13 such a union takes no weak reference, is cached as it is
+                #* (it names no class that can go) and holds ``annotation`` until it is evicted.
+                tags: annotation = dataclasses.field(default_factory = dict)     # type: ignore[valid-type]
+            Outer(part = value, many = [value], tags = {"a": ["1"]})
+            refs += [weakref.ref(made), weakref.ref(annotation)]
+    return refs
+
+
 def main(
     minutes: float = 10.0,
     threads_per_group: int | None = None,
@@ -144,8 +183,11 @@ def main(
         settings = threads.Settings(count, timeout, seed + rounds)
         for name, body in chosen:
             report.run(name, lambda: body(report, settings))
+        refs = run_time_classes(rounds)
         rounds += 1
         samples.append(sample(rounds, started))
+        kept = sum(ref() is not None for ref in refs)
+        report.check(kept == 0, "soak: classes made at run time, and their annotations, go", f"{kept} of {len(refs)} kept")
         if not quiet:
             entry = samples[-1]
             memory = "-" if entry["memory_mb"] is None else f"{entry['memory_mb']:.0f} MB"

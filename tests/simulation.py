@@ -3197,7 +3197,7 @@ def _r4_cache_stays_small() -> tuple[bool, bool, bool]:
         _container._UNPACKED.clear(); _specs._DEEP_NODES.clear(); _codegen._CODE_CACHE.clear()
         ok_unpacked = ok_nodes = ok_code = True
         for i in range(30):
-            annotation = list[int]
+            annotation = list[Annotated[int, i]]               # no shape: kept by identity
             _container.TypeContainer(None, "x", 1, annotation)
             ok_unpacked &= id(annotation) in _container._UNPACKED and len(_container._UNPACKED) <= 8
             _specs.deep_node(annotation, True, True, False)
@@ -3219,6 +3219,47 @@ import enforced._validator._codegen as _codegen
 import enforced._validator._remembered as _remembered
 import enforced._validator._specs as _specs
 expect_value("unpacked annotations, deep nodes, wrapper code: newest kept, size bounded", (True, True, True), _r4_cache_stays_small)
+
+
+def _run_time_classes_go() -> tuple[bool, ...]:
+    """A class made at run time goes whatever its metaclass; so does a ``dict[str, list[int]]`` written in one."""
+    import abc as _abc
+    import enum as _enum
+    import gc
+    import weakref
+
+    def trial(make: Callable[[], Any], deep: bool) -> bool:
+        inner = make()
+        value = next(iter(inner)) if isinstance(inner, _enum.EnumMeta) else inner()
+
+        @dataclass(deep = deep)
+        class Outer:
+            part: inner                                                 # type: ignore[valid-type]
+            many: list[inner] | None = None                             # type: ignore[valid-type]
+        Outer(part = value, many = [value])
+        ref = weakref.ref(inner)
+        del inner, value, Outer
+        for _ in range(3):
+            gc.collect()
+        return ref() is None
+
+    def annotation_trial() -> bool:
+        annotation = dict[str, list[int]]
+
+        @dataclass(coerce = True, deep = True)
+        class Made:
+            tags: annotation                                            # type: ignore[valid-type]
+        Made(tags = {"a": ["1"]})
+        ref = weakref.ref(annotation)
+        del annotation, Made
+        gc.collect()
+        return ref() is None
+
+    makers = (lambda: type("Inner", (), {}), lambda: _abc.ABCMeta("Inner", (), {}), lambda: _enum.Enum("Inner", "A B"))
+    return (*(trial(make, deep) for make in makers for deep in (False, True)), annotation_trial(), annotation_trial())
+
+
+expect_value("classes made at run time (type, ABCMeta, Enum) and their annotations go", (True,) * 8, _run_time_classes_go)
 
 
 @validate(allow_subclass=False)
