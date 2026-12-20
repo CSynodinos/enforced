@@ -65,6 +65,7 @@ due(datetime(2026, 10, 17, 15, 30))   # InvalidDataError: has a time (15:30:00):
 | `float` | `int` | whole numbers only: `3.0` → `3` |
 | `str` ↔ `bytes` | | UTF-8 |
 | a value | an `Enum` member | `"red"` → `Color.RED`; text read as a member value's type: `"1"` → `Level.ONE` (by value, never by name) |
+| `str` | a `Literal` member | the member whose own text it is, first in the order written: `"3"` → `3` for `Literal[3, 4]`; a bool member as `bool` reads text (`"yes"` → `True`). Never stripped or parsed: `" 3"`, `"03"` and `"1"` for `Literal[1.0]` are refused, and `None` is never made of text. In a union it comes after every other member: `"3"` for `float \| Literal[3]` is `3.0` |
 | `list`, `tuple`, `set`, `frozenset` | each other | `(1, 2)` → `[1, 2]` |
 | `str` | `datetime`, `date`, `time` | ISO 8601 |
 | `date` | `datetime` | midnight, no time zone |

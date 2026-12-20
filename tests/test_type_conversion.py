@@ -820,13 +820,17 @@ def test_conversion_tried_before_coercion():
     assert _same(f(1), 1.0)         # lossless int -> float beats int -> bool
 
 
-def test_literal_never_coerced():
+def test_literal_is_read_from_its_members_text_only():
+    """0.5.3: under coerce, text is the member whose own text it is (tests/test_literal_union.py has the rest)."""
     @validate(coerce = True)
-    def f(x: Literal[1, 2]) -> None:
-        pass
+    def f(x: Literal[1, 2]) -> int:
+        return x
 
+    assert f("1") == 1
     with pytest.raises(InvalidDataError):
-        f("1")
+        f("01")
+    with pytest.raises(InvalidDataError):
+        f(1.0)
 
 
 def test_return_value_is_never_coerced():

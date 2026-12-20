@@ -40,7 +40,7 @@ from ._record_strings import read_annotation
 from ._container import datetime_class, typevar_types
 from ._errors import step
 from typing import (
-    Annotated, Any, Callable, ClassVar, Final, ForwardRef, NotRequired, Required, TypeAliasType, TypeVar,
+    Annotated, Any, Callable, ClassVar, Final, ForwardRef, Literal, NotRequired, Required, TypeAliasType, TypeVar,
     Unpack, get_args, get_origin, get_type_hints, is_typeddict,
     )
 from .._compat import ReadOnly, UNION_TYPES, union_of
@@ -1136,12 +1136,25 @@ class NamedTupleNode(Node):
         return issues
 
 
+def _is_literal(node: Node) -> bool:
+    """A leaf whose annotation is a ``Literal`` (or a union of them): converted only from text, after the rest."""
+    if not isinstance(node, Leaf):
+        return False
+    annotation = node.annotation
+    if get_origin(annotation) is Literal:
+        return True
+    return isinstance(annotation, UNION_TYPES) and all(get_origin(a) is Literal for a in get_args(annotation))
+
+
 class UnionNode(Node):
     """A union with at least one deep member: valid when any member is valid."""
 
     def __init__(self, annotation: Any, members: list[Node]) -> None:
         self.annotation, self.members = annotation, members
         self.can_convert = any(m.can_convert for m in members)
+        #* Conversion tries the members in the order written, a Literal last: its text step (coerce, 0.5.3)
+        #* only takes what every other member refused, as ``_specs._literal_last`` does without ``deep``.
+        self._converting = [m for m in members if not _is_literal(m)] + [m for m in members if _is_literal(m)]
         ns: dict[str, Any] = {}
         exprs = [_expr(m, "v", ns) for m in members]
         if "True" in exprs:
@@ -1158,7 +1171,7 @@ class UnionNode(Node):
     def convert(self, v: Any) -> Any:
         if self.check(v):
             return v
-        for m in self.members:                          # declared order: the first that works wins
+        for m in self._converting:                      # declared order, a Literal last: the first that works wins
             out = m.convert(v)
             if out is not FAILED:
                 return out

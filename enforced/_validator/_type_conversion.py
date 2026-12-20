@@ -128,6 +128,56 @@ _COERCIONS: dict[type, Converter] = {
     }
 
 
+# ── Literal members from text (0.5.3, PLAN_0.5.3.md section 1) ──────────────
+
+def literal_from_text(members: "tuple[Any, ...]") -> Converter | None:
+    """
+    Under ``coerce``: text -> the first ``Literal`` member (declared order) whose own text it is.
+
+    An int or float member by ``str(member) == text`` exactly (no stripping, no parsing: ``"01"``,
+    ``" 3"`` and ``"1e0"`` are no member's text; ``Literal[1.0]`` refuses ``"1"``). A bool member
+    where the bool coercion reads the text as it (``"true"``, ``"yes"``, ``"1"`` -> ``True``), never
+    with whitespace around it. ``None``, enum members and anything else are never made of text; a str
+    member is already itself. ``None`` when no member can be.
+    """
+    order: list[Any] = []
+    has_bool = False
+    for member in members:
+        kind = type(member)
+        if kind is bool:
+            has_bool = True
+            order.append(member)
+        elif kind is int or kind is float:
+            try:
+                order.append((str(member), member))
+            except ValueError:                          # an int past sys.get_int_max_str_digits(): no text is it
+                pass
+    if not order:
+        return None
+    if not has_bool:
+        by_text: dict[str, Any] = {}
+        for text, member in order:
+            by_text.setdefault(text, member)
+
+        def to_literal(value: Any) -> Any:
+            return by_text.get(value, FAILED) if type(value) is str else FAILED
+        return to_literal
+    steps = tuple(order)
+
+    def to_literal_or_bool(value: Any) -> Any:
+        if type(value) is not str:
+            return FAILED
+        read = _coerce_bool(value) if value == value.strip() else FAILED
+        for step in steps:
+            if type(step) is bool:
+                if read is step:
+                    return step
+            elif step[0] == value:
+                return step[1]
+        return FAILED
+    return to_literal_or_bool
+
+
 # ── durations: text -> timedelta ───────────────────
 
 #* Microseconds per unit, largest first: the order a duration's parts must come in.

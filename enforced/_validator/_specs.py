@@ -8,7 +8,7 @@ from ._container import (
 from ._errors import InvalidDataError
 from ._file_types import FileType
 from ._lifetime import CACHE_LOCK, can_go, held, holds, make_room, names_a_class, not_cached
-from ._type_conversion import build_converter, FAILED, hook_bug, is_model_class
+from ._type_conversion import build_converter, FAILED, hook_bug, is_model_class, literal_from_text
 from typing import Any, Callable, get_args, get_origin, List, Literal, Union, Unpack
 from types import GenericAlias, NoneType
 
@@ -407,14 +407,36 @@ def _converter_of(expected: Any, allow_subclass: bool, convert: bool, coerce: bo
     except InvalidDataError:
         return None
     #* Literal / type[X] / Never / Any are never converted. In Literal['auto'] | type[int] | float
-    #* only the other members convert (1 -> 1.0); conversion never produces a Literal value or a class.
+    #* only the other members convert (1 -> 1.0); conversion never produces a class. Under coerce
+    #* alone, text is a Literal member whose own text it is ("3" -> 3, literal_from_text): tried
+    #* after every other member (``_literal_last``), so it only takes what they all refuse.
     if c._is_never or c._expected_type is object:
         return None
+    accepts = accept or (lambda v: True)
+    from_text = literal_from_text(c._literal_order) if coerce and c._literal_values is not None else None
     convertible = c._other_types
-    if convertible is None or convertible is object:
-        return None
-    targets = tuple(convertible) if isinstance(convertible, TypeUnion) else (convertible,)
-    return build_converter(targets, convert, coerce, accept or (lambda v: True))
+    others = None
+    if convertible is not None and convertible is not object:
+        targets = tuple(convertible) if isinstance(convertible, TypeUnion) else (convertible,)
+        others = build_converter(targets, convert, coerce, accepts)
+    if from_text is None:
+        return others
+    return _literal_last(from_text, others, accepts)
+
+
+def _literal_last(from_text: Callable[[Any], Any], others: Callable[[Any], Any] | None,
+                  accept: Callable[[Any], bool]) -> Callable[[Any], Any]:
+    """
+    The converter of an annotation with Literal members: the other members' conversions first, then a member made
+    of text. Last, so that it only takes what every other member refused: nothing accepted before 0.5.3 changes
+    (``float | Literal[3]`` still makes ``"3"`` the float ``3.0``). ``UnionNode`` keeps the same order under ``deep``.
+    """
+    def converter(value: Any) -> Any:
+        if others is not None and (out := others(value)) is not FAILED:
+            return out
+        member = from_text(value)
+        return member if member is not FAILED and accept(member) else FAILED
+    return converter
 
 
 def predicate(spec: tuple) -> Callable[[Any], bool] | None:
@@ -439,7 +461,8 @@ def predicate(spec: tuple) -> Callable[[Any], bool] | None:
             return target
 
 
-#* (id(annotation), allow_subclass, convert, coerce) -> (the annotation, node). A node keeps its
+#* (shape, allow_subclass, convert, coerce) -> (_BY_SHAPE, node), or for an annotation without a shape
+#* (id(annotation), ...) -> (the annotation, held, node). A node keeps its
 #* annotation (for messages), so the id can't be another object's while the entry is here. That
 #* is also why some annotations are never put here (see the end of ``deep_node``). When the cache
 #* is full its oldest entry makes room (``CACHE_LOCK``, as for ``_CODE_CACHE``).
@@ -459,10 +482,22 @@ def deep_node(expected: Any, allow_subclass: bool, convert: bool, coerce: bool,
     #* not from the cache, where a class made at run time would be kept alive.
     if type(expected) is type and not issubclass(expected, tuple):
         return None
-    key = (id(expected), allow_subclass, convert, coerce)
-    entry = _DEEP_NODES.get(key)
-    if entry is not None and holds(entry[0], expected):
-        return entry[1]
+    #* Kept by shape where there is one (as ``compiled`` does): a node keeps its annotation, for
+    #* messages, so an entry by id could never go by itself, and every ``dict[str, list[int]]`` written
+    #* in a class made at run time stayed until 4,096 newer ones pushed it out (about 30 KB a class).
+    #* By shape, the first such annotation is kept and serves every other written the same way (an
+    #* equal annotation: it reads the same in a message), and those go with their class.
+    shape = shape_of(expected)
+    if shape is not None:
+        key: tuple = (shape, allow_subclass, convert, coerce)
+        entry = _DEEP_NODES.get(key)
+        if entry is not None:
+            return entry[1]
+    else:
+        key = (id(expected), allow_subclass, convert, coerce)
+        entry = _DEEP_NODES.get(key)
+        if entry is not None and holds(entry[0], expected):
+            return entry[1]
 
     def make_leaf(annotation: Any) -> Any:
         spec = compile_spec(annotation, allow_subclass)
@@ -478,11 +513,11 @@ def deep_node(expected: Any, allow_subclass: bool, convert: bool, coerce: bool,
     #* Not cached: an annotation made for one class (see ``made_for``), and one that names a class that
     #* can go. A node keeps its annotation, for messages, so its entry could never go by itself, and
     #* the class would stay with it.
-    if id(expected) in not_cached or names_a_class(expected, can_go):
+    if shape is None and (id(expected) in not_cached or names_a_class(expected, can_go)):
         return result
     with CACHE_LOCK:
         make_room(_DEEP_NODES, _DEEP_NODES_MAX)
-        _DEEP_NODES[key] = (held(expected, _DEEP_NODES, key), result)
+        _DEEP_NODES[key] = (_BY_SHAPE if shape is not None else held(expected, _DEEP_NODES, key), result)
     return result
 
 
