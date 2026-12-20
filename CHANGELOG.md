@@ -4,6 +4,30 @@ All notable changes to enforced. The format follows [Keep a Changelog](https://k
 the project uses [semantic versioning](https://semver.org/) (before 1.0, a minor or patch release may still change
 the API; such changes are listed under **Changed** and marked **breaking**).
 
+## [0.5.3] - 2026-12-20
+
+What cfgcast 0.2.0's fuzz and soak tests found (`PLAN_0.5.3.md`).
+
+### Added
+
+- **An int, float or bool `Literal` is read from text under `coerce`**, as `int` is: `"3"` is `3` for
+  `Literal[3, 4]`, and a bool member takes what the bool coercion reads (`"yes"` is `True`). Text matches a member's
+  own text exactly, never stripped or parsed (`" 3"`, `"03"`, and `"1"` for `Literal[1.0]` are refused); `None` is
+  never made of text. In a union it comes after every other member, so nothing accepted before changes: `"3"` for
+  `float | Literal[3]` is still `3.0`. Both tiers, `deep` items, dataclass fields, `InitVar`, `validate_record`.
+  Without `coerce` nothing changed.
+
+### Fixed
+
+- **A class with a metaclass of its own (an ABC, an Enum, a Protocol), made at run time, was never freed** until 4096
+  newer annotations had evicted it: the cache of unpacked annotations held it strongly. It now goes with its last user,
+  as a plain class did.
+- **Annotations written in classes made at run time stayed cached** until evicted (about 30 KB a class, 60 MB at the
+  limit). Deep nodes are now shared by an annotation's shape, so each class's own `dict[str, list[int]]` goes with it
+  (2000 classes: 60 MB -> 43 KB). The first call of a `deep=True` function got faster with it (5 parameters,
+  decorated and called once: about 315 -> 84 µs). On 3.13 a union such as `dict[...] | None` written in such a
+  class is still kept until evicted: 3.13's unions take no weak reference.
+
 ## [0.5.2] - 2026-12-20
 
 ### Changed
@@ -329,6 +353,7 @@ No change to what a call does or returns.
 The releases up to 0.1.3 have no changelog entries: see the
 [tags](https://github.com/CSynodinos/enforced/tags) for their code.
 
+[0.5.3]: https://github.com/CSynodinos/enforced/compare/v0.5.2...v0.5.3
 [0.5.2]: https://github.com/CSynodinos/enforced/compare/v0.5.1...v0.5.2
 [0.5.1]: https://github.com/CSynodinos/enforced/compare/v0.5.0...v0.5.1
 [0.5.0]: https://github.com/CSynodinos/enforced/compare/v0.4.0...v0.5.0
